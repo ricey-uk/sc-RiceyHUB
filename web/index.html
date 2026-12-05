@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SC-RiceyHUB · Unified Linux Star Citizen Cockpit Suite</title>
+  <style>
+    :root {
+      --bg-void: #060b12;
+      --bg-bar: #09111c;
+      --border: rgba(46, 196, 232, 0.28);
+      --accent: #2ec4e8;
+      --ok: #38d688;
+      --warn: #ebb038;
+      --danger: #e84a3c;
+      --text: #eaf3fa;
+      --muted: #7f96a8;
+      --mono: "JetBrains Mono", ui-monospace, monospace;
+      --sans: "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: var(--bg-void); color: var(--text);
+      font-family: var(--sans); overflow: hidden;
+    }
+    .shell { display: flex; flex-direction: column; width: 100vw; height: 100vh; }
+
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 7px 14px; background: var(--bg-bar);
+      border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 9px;
+      font-weight: 900; letter-spacing: 0.08em; font-size: 13px; color: var(--accent);
+      white-space: nowrap;
+    }
+    .brand-dot {
+      width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+    .nav { display: flex; gap: 5px; flex-wrap: wrap; }
+    .nav-btn {
+      background: transparent; color: var(--muted);
+      border: 1px solid rgba(255,255,255,0.12); border-radius: 7px;
+      padding: 5px 12px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em;
+      cursor: pointer; transition: all .15s;
+    }
+    .nav-btn:hover { color: var(--text); border-color: var(--accent); }
+    .nav-btn.active {
+      background: var(--accent); color: #031018; border-color: var(--accent);
+      box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+
+    .status-strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--mono); font-size: 11px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 8px; border-radius: 6px;
+      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+      white-space: nowrap;
+    }
+    .chip.ok { border-color: color-mix(in srgb, var(--ok) 65%, transparent); color: var(--ok); }
+    .chip.warn { border-color: color-mix(in srgb, var(--warn) 65%, transparent); color: var(--warn); }
+    .chip.ready {
+      background: color-mix(in srgb, var(--ok) 22%, transparent);
+      border-color: var(--ok); color: var(--ok); font-weight: 800; cursor: pointer;
+    }
+    .ov-btn {
+      background: rgba(255,255,255,0.06); color: var(--text);
+      border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+      border-radius: 6px; padding: 4px 9px; font-family: var(--mono); font-size: 11px; font-weight: 700;
+      cursor: pointer;
+    }
+    .ov-btn:hover { background: var(--accent); color: #031018; }
+    select.theme-sel {
+      background: rgba(255,255,255,0.06); color: var(--text);
+      border: 1px solid rgba(255,255,255,0.14); border-radius: 6px;
+      padding: 4px 7px; font-family: var(--mono); font-size: 11px;
+    }
+
+    .stage { position: relative; flex: 1; width: 100%; overflow: hidden; }
+    .pane-frame {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      border: 0; display: none; background: var(--bg-void);
+    }
+    .pane-frame.active { display: block; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>SC-RICEYHUB</span>
+        <span class="chip" id="shipChip">NO VESSEL</span>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="mfd" onclick="selectTab('mfd')">MFD FLIGHT</button>
+        <button class="nav-btn" data-tab="joy" onclick="selectTab('joy')">VKB HOSAS</button>
+        <button class="nav-btn" data-tab="ops" onclick="selectTab('ops')">OPS &amp; TRADE</button>
+        <button class="nav-btn" data-tab="cheatsheet" onclick="selectTab('cheatsheet')">CHEAT SHEET</button>
+        <button class="nav-btn" data-tab="overlay" onclick="selectTab('overlay')">HUD PREVIEW</button>
+      </nav>
+
+      <div class="status-strip">
+        <span class="chip ok" id="uecChip">aUEC +0</span>
+        <span class="chip" id="refChip" onclick="selectTab('ops')" style="cursor:pointer">REF --</span>
+        <button class="ov-btn" id="ovBtn" onclick="cycleOverlay()" title="Cycle KDE Wayland Overlay (Mini / Drawer / Hidden)">HUD: MINI</button>
+        <select class="theme-sel" id="hubThemeSel" onchange="manualTheme(this.value)" title="Manufacturer Theme">
+          <option value="auto">AUTO THEME</option>
+        </select>
+      </div>
+    </header>
+
+    <main class="stage">
+      <iframe class="pane-frame active" id="frame-mfd" src="/mfd.html"></iframe>
+      <iframe class="pane-frame" id="frame-joy" data-src="/joy.html"></iframe>
+      <iframe class="pane-frame" id="frame-ops" data-src="/ops.html"></iframe>
+      <iframe class="pane-frame" id="frame-overlay" data-src="/overlay.html?preview=1"></iframe>
+    </main>
+  </div>
+
+  <script>
+    let themes = {};
+    let autoTheme = true;
+    let currentThemeId = 'aegis';
+
+    function selectTab(tab) {
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      const frameMap = { mfd: 'frame-mfd', joy: 'frame-joy', cheatsheet: 'frame-joy', ops: 'frame-ops', overlay: 'frame-overlay' };
+      const targetId = frameMap[tab] || 'frame-mfd';
+
+      document.querySelectorAll('.pane-frame').forEach(fr => {
+        const isTarget = fr.id === targetId;
+        if (isTarget && !fr.src && fr.dataset.src) {
+          fr.src = fr.dataset.src + (tab === 'cheatsheet' ? '?tab=cheatsheet' : '');
+          fr.onload = () => pushThemeToFrames();
+        }
+        fr.classList.toggle('active', isTarget);
+      });
+
+      if (tab === 'joy' || tab === 'cheatsheet') {
+        const jf = document.getElementById('frame-joy');
+        if (jf && jf.contentWindow) {
+          jf.contentWindow.postMessage({ type: 'joy_tab', tab: tab === 'cheatsheet' ? 'cheatsheet' : 'mapper' }, '*');
+        }
+      }
+
+      const u = new URL(location.href);
+      u.searchParams.set('tab', tab);
+      history.replaceState(null, '', u);
+    }
+
+    function applyHubTheme(id) {
+      const t = themes[id] || themes.aegis;
+      if (!t) return;
+      currentThemeId = t.id;
+      const r = document.documentElement.style;
+      r.setProperty('--bg-void', t.bgVoid);
+      r.setProperty('--bg-bar', t.bgCard);
+      r.setProperty('--accent', t.primary);
+      r.setProperty('--border', t.primary + '44');
+      r.setProperty('--ok', t.ok);
+      r.setProperty('--warn', t.warn);
+      r.setProperty('--danger', t.danger);
+      pushThemeToFrames();
+    }
+
+    function pushThemeToFrames() {
+      const t = themes[currentThemeId];
+      if (!t) return;
+      ['frame-joy', 'frame-ops'].forEach(id => {
+        const f = document.getElementById(id);
+        if (f && f.contentWindow) f.contentWindow.postMessage({ type: 'hub_theme', theme: t }, '*');
+      });
+    }
+
+    function manualTheme(val) {
+      const mf = document.getElementById('frame-mfd');
+      if (val === 'auto') {
+        autoTheme = true;
+        if (mf && mf.contentWindow) mf.contentWindow.postMessage({ type: 'hub_theme_id', themeId: currentThemeId, auto: true }, '*');
+      } else {
+        autoTheme = false;
+        applyHubTheme(val);
+        if (mf && mf.contentWindow) mf.contentWindow.postMessage({ type: 'hub_theme_id', themeId: val, auto: false }, '*');
+      }
+    }
+
+    async function cycleOverlay() {
+      await fetch('/api/overlay/mode', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ mode: 'cycle' })
+      });
+    }
+
+    function fmtCompact(n) {
+      const a = Math.abs(n || 0);
+      const sign = n > 0 ? '+' : (n < 0 ? '-' : '');
+      if (a >= 1e6) return sign + (a / 1e6).toFixed(2) + 'M';
+      if (a >= 1e3) return sign + (a / 1e3).toFixed(1) + 'k';
+      return sign + Math.round(a);
+    }
+    function fmtDur(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      return h > 0 ? `${h}h${String(m).padStart(2,'0')}m` : `${m}m${String(s).padStart(2,'0')}s`;
+    }
+
+    function connectHubStreams() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+
+      const wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
+      wsDeck.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          document.getElementById('shipChip').textContent = d.shipName || 'NO VESSEL';
+          if (autoTheme && d.themeId && d.themeId !== currentThemeId) applyHubTheme(d.themeId);
+        } catch {}
+      };
+      wsDeck.onclose = () => setTimeout(connectHubStreams, 2500);
+
+      const wsOps = new WebSocket(`${proto}//${location.host}/ws/ops`);
+      wsOps.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'ops' && msg.data) {
+            const o = msg.data;
+            const uec = document.getElementById('uecChip');
+            uec.textContent = 'aUEC ' + fmtCompact(o.sessionDeltaUec);
+            uec.className = 'chip ' + (o.sessionDeltaUec >= 0 ? 'ok' : 'warn');
+
+            const ref = document.getElementById('refChip');
+            if (o.refineryReadyCount > 0) {
+              ref.textContent = `REF ${o.refineryReadyCount} READY!`;
+              ref.className = 'chip ready';
+            } else if (o.refineryActiveCount > 0) {
+              ref.textContent = `REF ${fmtDur(o.nextRefinerySec)}`;
+              ref.className = 'chip warn';
+            } else {
+              ref.textContent = 'REF --';
+              ref.className = 'chip';
+            }
+
+            const modeLbl = o.overlayMode === 'expanded' ? 'DRAWER' : (o.overlayMode || 'mini').toUpperCase();
+            document.getElementById('ovBtn').textContent = `HUD: ${modeLbl}${o.overlayConnected ? ' ●' : ''}`;
+          }
+        } catch {}
+      };
+    }
+
+    (async () => {
+      const tr = await fetch('/api/deck/themes');
+      if (tr.ok) {
+        themes = await tr.json();
+        const sel = document.getElementById('hubThemeSel');
+        Object.values(themes).sort((a,b) => a.label.localeCompare(b.label)).forEach(t => {
+          const opt = document.createElement('option');
+          opt.value = t.id; opt.textContent = t.label;
+          sel.appendChild(opt);
+        });
+      }
+      const qTab = (new URLSearchParams(location.search).get('tab') || '').toLowerCase();
+      if (['mfd','joy','ops','cheatsheet','overlay'].includes(qTab)) selectTab(qTab);
+      connectHubStreams();
+    })();
+  </script>
+</body>
+</html>

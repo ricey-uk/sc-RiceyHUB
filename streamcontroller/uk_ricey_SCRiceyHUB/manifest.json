@@ -1,0 +1,12 @@
+{
+  "name": "SC-RiceyHUB",
+  "id": "uk_ricey_SCRiceyHUB",
+  "version": "1.0.0",
+  "app-version": "1.5.0-beta.16",
+  "minimum-app-version": "1.5.0-beta.1",
+  "github": "https://github.com/ricey-uk/sc-RiceyHUB",
+  "author": "ricey-uk",
+  "short-description": "Unified Star Citizen MFD, Ops, Refinery & Wayland Overlay controller powered by sc-riceyhub",
+  "description": "Connects StreamController 1.5+ to sc-riceyhub for live manufacturer-themed MFD switches, telemetry gauges, Session aUEC/hr, Combat K/D, Refinery countdown alerts, and KDE Wayland HUD overlay toggling.",
+  "tags": ["Star Citizen", "Gaming", "Telemetry", "MFD", "Ops", "Overlay"]
+}

@@ -1,0 +1,21 @@
+{
+  "keys": {
+    "0x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.altitude", "theme": "auto" } }], "image-control-action": 0 } } },
+    "1x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.gforce", "theme": "auto" } }], "image-control-action": 0 } } },
+    "2x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.vitals", "theme": "auto" } }], "image-control-action": 0 } } },
+    "3x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "ann.misl", "theme": "auto" } }], "image-control-action": 0 } } },
+    "4x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "ann.hit", "theme": "auto" } }], "image-control-action": 0 } } },
+
+    "0x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.lights", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "1x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.doors", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "2x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.door_locks", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "3x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.transform", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "4x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.cruise", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+
+    "0x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.decoy", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "1x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.noise", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "2x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.esp", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "3x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.gsafe", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "4x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.gimbal", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } }
+  }
+}

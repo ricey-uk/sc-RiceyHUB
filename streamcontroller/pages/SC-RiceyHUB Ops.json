@@ -1,0 +1,21 @@
+{
+  "keys": {
+    "0x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.auec", "theme": "auto" } }], "image-control-action": 0 } } },
+    "1x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.combat", "theme": "auto" } }], "image-control-action": 0 } } },
+    "2x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.refinery", "theme": "auto" } }], "image-control-action": 0 } } },
+    "3x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.annunciator", "theme": "auto" } }], "image-control-action": 0 } } },
+    "4x0": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "hub.overlay_toggle", "show_keyhint": false, "theme": "auto" } }], "image-control-action": 0 } } },
+
+    "0x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.shields", "theme": "auto" } }], "image-control-action": 0 } } },
+    "1x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.hull", "theme": "auto" } }], "image-control-action": 0 } } },
+    "2x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.fuel", "theme": "auto" } }], "image-control-action": 0 } } },
+    "3x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::TelemetryTile", "settings": { "tile": "tile.vitals", "theme": "auto" } }], "image-control-action": 0 } } },
+    "4x1": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.ping", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+
+    "0x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.landing_gear", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "1x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.lights", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "2x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.doors", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "3x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.quantum", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } },
+    "4x2": { "states": { "0": { "actions": [{ "id": "uk_ricey_SCRiceyHUB::MFDSwitch", "settings": { "action": "ship.master_mode", "show_keyhint": true, "theme": "auto" } }], "image-control-action": 0 } } }
+  }
+}

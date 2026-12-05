@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SC-RiceyHUB · Wayland In-Game HUD Overlay</title>
+  <style>
+    :root {
+      --accent: #2ec4e8;
+      --ok: #38d688;
+      --warn: #ebb038;
+      --danger: #e84a3c;
+      --text: #edf6fc;
+      --muted: #8ea5b8;
+      --glass: rgba(6, 12, 20, 0.78);
+      --glass-strong: rgba(7, 13, 22, 0.90);
+      --mono: "JetBrains Mono", ui-monospace, monospace;
+      --sans: "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: transparent !important;
+      color: var(--text); font-family: var(--sans);
+      overflow: hidden; user-select: none;
+    }
+    body.preview {
+      background: radial-gradient(circle at 50% 15%, #112236, #04070c) !important;
+    }
+    .root {
+      width: 100%; height: 100%;
+      display: flex; flex-direction: column; align-items: center;
+      padding: 8px 12px; gap: 10px;
+    }
+
+    /* MINI HUD TOP BAR (Click-through on Wayland) */
+    .mini-bar {
+      display: flex; align-items: center; gap: 12px;
+      padding: 7px 14px; border-radius: 10px;
+      background: var(--glass);
+      border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+      box-shadow: 0 6px 24px rgba(0,0,0,0.45);
+      backdrop-filter: blur(10px);
+      font-family: var(--mono); font-size: 11px;
+      max-width: 100%;
+    }
+    .seg { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .div { width: 1px; height: 18px; background: rgba(255,255,255,0.14); }
+    .ship-tag { font-weight: 800; color: var(--accent); letter-spacing: 0.05em; font-size: 12px; }
+    .bar-mini { width: 52px; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+    .bar-mini > div { height: 100%; background: var(--accent); transition: width .2s; }
+    .bar-mini.hull > div { background: var(--ok); }
+    .val-ok { color: var(--ok); font-weight: 800; }
+    .val-warn { color: var(--warn); font-weight: 800; }
+    .val-danger { color: var(--danger); font-weight: 800; }
+    .ready-blink {
+      color: #03150c; background: var(--ok); padding: 2px 7px; border-radius: 999px;
+      font-weight: 900; animation: pulse 1.2s infinite;
+    }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.55} }
+
+    /* EXPANDED GLASS DRAWER */
+    .drawer {
+      display: none; width: min(1120px, 96vw); height: min(600px, calc(100vh - 76px));
+      background: var(--glass-strong);
+      border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+      border-radius: 14px; overflow: hidden;
+      box-shadow: 0 18px 55px rgba(0,0,0,0.65);
+      backdrop-filter: blur(16px);
+      flex-direction: column;
+    }
+    body.mode-expanded .drawer { display: flex; }
+    body.mode-hidden .mini-bar, body.mode-hidden .drawer { display: none !important; }
+
+    .drawer-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,0.1);
+      background: rgba(255,255,255,0.03);
+    }
+    .dtabs { display: flex; gap: 6px; }
+    .dtab {
+      background: transparent; color: var(--muted);
+      border: 1px solid rgba(255,255,255,0.14); border-radius: 7px;
+      padding: 5px 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
+      cursor: pointer;
+    }
+    .dtab.active { background: var(--accent); color: #03111a; border-color: var(--accent); }
+    .dctrl { display: flex; gap: 6px; }
+    .dbtn {
+      background: rgba(255,255,255,0.08); color: var(--text);
+      border: 1px solid rgba(255,255,255,0.16); border-radius: 6px;
+      padding: 4px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .dbtn:hover { border-color: var(--accent); color: var(--accent); }
+
+    .drawer-body { flex: 1; overflow-y: auto; padding: 12px 14px; }
+    .dpane { display: none; }
+    .dpane.active { display: block; }
+
+    /* HOSAS Quick Cheat Sheet inside Overlay */
+    .stick-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .stick-box {
+      background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .stick-title {
+      font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: var(--accent);
+      text-transform: uppercase; margin-bottom: 8px; display: flex; justify-content: space-between;
+    }
+    .bind-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 5px 7px; border-radius: 6px; font-size: 11px;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      transition: background .1s;
+    }
+    .bind-row.pressed {
+      background: color-mix(in srgb, var(--accent) 32%, transparent);
+      color: #fff; font-weight: 700;
+    }
+    .bind-btn { font-family: var(--mono); color: var(--muted); flex-shrink: 0; font-size: 10px; }
+    .bind-row.pressed .bind-btn { color: #fff; }
+    .bind-act { text-align: right; overflow-wrap: anywhere; }
+
+    .ov-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .ov-card {
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .ov-row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12px; }
+    .mono { font-family: var(--mono); }
+  </style>
+</head>
+<body class="mode-mini">
+  <div class="root">
+    <!-- SLIM MINI HUD BAR -->
+    <div class="mini-bar" id="miniBar">
+      <div class="seg"><span class="ship-tag" id="mShip">SC-RICEYHUB</span></div>
+      <div class="div"></div>
+      <div class="seg">
+        <span style="color:var(--muted)">SHLD</span>
+        <div class="bar-mini"><div id="mShldBar" style="width:0%"></div></div>
+        <span id="mShldTxt">--%</span>
+      </div>
+      <div class="seg">
+        <span style="color:var(--muted)">HULL</span>
+        <div class="bar-mini hull"><div id="mHullBar" style="width:0%"></div></div>
+        <span id="mHullTxt">--%</span>
+      </div>
+      <div class="div"></div>
+      <div class="seg"><span id="mSpd">-- m/s</span></div>
+      <div class="div"></div>
+      <div class="seg"><span style="color:var(--muted)">aUEC</span> <span id="mUec" class="val-ok">+0</span></div>
+      <div class="div"></div>
+      <div class="seg"><span style="color:var(--muted)">K/D</span> <span id="mKD">0/0</span></div>
+      <div class="div"></div>
+      <div class="seg"><span id="mLoc" style="color:var(--muted)">Stanton</span></div>
+      <div class="div"></div>
+      <div class="seg" id="mRefSeg"><span style="color:var(--muted)">REF</span> <span id="mRef">--</span></div>
+    </div>
+
+    <!-- EXPANDABLE INTERACTIVE DRAWER -->
+    <div class="drawer" id="drawer">
+      <div class="drawer-head">
+        <div class="dtabs">
+          <button class="dtab active" data-pane="hosas" onclick="setPane('hosas')">VKB HOSAS CHEAT SHEET</button>
+          <button class="dtab" data-pane="ops" onclick="setPane('ops')">OPS &amp; REFINERY</button>
+          <button class="dtab" data-pane="trade" onclick="setPane('trade')">UEX TOP ROUTES</button>
+        </div>
+        <div class="dctrl">
+          <span class="mono" style="font-size:11px;color:var(--muted);align-self:center" id="modBadge">MOD: NONE</span>
+          <button class="dbtn" onclick="setOverlayMode('mini')">Mini HUD</button>
+          <button class="dbtn" onclick="setOverlayMode('hidden')">Hide</button>
+        </div>
+      </div>
+      <div class="drawer-body">
+        <div class="dpane active" id="pane-hosas">
+          <div class="stick-cols">
+            <div class="stick-box">
+              <div class="stick-title"><span>LEFT · VKB EVO OMNI THROTTLE</span><span id="leftConn">--</span></div>
+              <div id="leftBinds"></div>
+            </div>
+            <div class="stick-box">
+              <div class="stick-title"><span>RIGHT · VKB EVO SCG PREMIUM</span><span id="rightConn">--</span></div>
+              <div id="rightBinds"></div>
+            </div>
+          </div>
+        </div>
+        <div class="dpane" id="pane-ops">
+          <div class="ov-grid">
+            <div class="ov-card">
+              <div class="stick-title"><span>REFINERY TIMERS</span><span id="ovRefCount">0</span></div>
+              <div id="ovRefList"></div>
+            </div>
+            <div class="ov-card">
+              <div class="stick-title"><span>RECENT GAME.LOG EVENTS</span><span id="ovShard">--</span></div>
+              <div id="ovEvents"></div>
+            </div>
+          </div>
+        </div>
+        <div class="dpane" id="pane-trade">
+          <div class="ov-card">
+            <div class="stick-title"><span>TOP UEX HAULING ROUTES (174 SCU · 750k aUEC)</span><span id="ovUexSrc">--</span></div>
+            <div id="ovRoutes"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if (new URLSearchParams(location.search).get('preview') === '1') {
+      document.body.classList.add('preview');
+    }
+
+    let profile = null;
+    let liveJoy = { left: { buttons: [] }, right: { buttons: [] }, activeModifiers: [] };
+    let opsData = null;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function fmtDur(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      if (h > 0) return `${h}h${String(m).padStart(2,'0')}m`;
+      return `${m}m ${String(s).padStart(2,'0')}s`;
+    }
+    function fmtCompact(n) {
+      const a = Math.abs(n || 0);
+      const sign = n > 0 ? '+' : (n < 0 ? '-' : '');
+      if (a >= 1e6) return sign + (a / 1e6).toFixed(2) + 'M';
+      if (a >= 1e3) return sign + (a / 1e3).toFixed(1) + 'k';
+      return sign + Math.round(a);
+    }
+
+    function applyMode(mode) {
+      const m = (mode || 'mini').toLowerCase();
+      document.body.classList.remove('mode-mini', 'mode-expanded', 'mode-hidden');
+      document.body.classList.add('mode-' + m);
+    }
+
+    function setPane(p) {
+      document.querySelectorAll('.dtab').forEach(b => b.classList.toggle('active', b.dataset.pane === p));
+      document.querySelectorAll('.dpane').forEach(el => el.classList.toggle('active', el.id === 'pane-' + p));
+      if (p === 'trade') loadQuickRoutes();
+    }
+
+    async function setOverlayMode(mode) {
+      applyMode(mode);
+      await fetch('/api/overlay/mode', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ mode })
+      });
+    }
+
+    function applyTheme(t) {
+      if (!t) return;
+      const r = document.documentElement.style;
+      if (t.primary) r.setProperty('--accent', t.primary);
+      if (t.ok) r.setProperty('--ok', t.ok);
+      if (t.warn) r.setProperty('--warn', t.warn);
+      if (t.danger) r.setProperty('--danger', t.danger);
+    }
+
+    function renderDeck(d) {
+      if (!d) return;
+      applyTheme(d.theme);
+      document.getElementById('mShip').textContent = (d.shipName || 'SC-RICEYHUB').toUpperCase();
+      const shld = d.tiles && d.tiles['tile.shields'];
+      const hull = d.tiles && d.tiles['tile.hull'];
+      const spd = d.tiles && d.tiles['tile.speed'];
+      if (shld) {
+        const p = shld.pct ?? 0;
+        document.getElementById('mShldBar').style.width = p + '%';
+        document.getElementById('mShldTxt').textContent = shld.value || '--%';
+      }
+      if (hull) {
+        const p = hull.pct ?? 0;
+        document.getElementById('mHullBar').style.width = p + '%';
+        document.getElementById('mHullTxt').textContent = hull.value || '--%';
+      }
+      if (spd) {
+        document.getElementById('mSpd').textContent = `${spd.value} ${spd.sub || ''}`.trim();
+      }
+    }
+
+    function renderOps(o) {
+      if (!o) return;
+      opsData = o;
+      applyMode(o.overlayMode || 'mini');
+
+      const uec = document.getElementById('mUec');
+      uec.textContent = fmtCompact(o.sessionDeltaUec);
+      uec.className = o.sessionDeltaUec >= 0 ? 'val-ok' : 'val-danger';
+      document.getElementById('mKD').textContent = `${o.kills}/${o.deaths}`;
+      document.getElementById('mLoc').textContent = o.location || 'Stanton';
+
+      const refEl = document.getElementById('mRef');
+      if (o.refineryReadyCount > 0) {
+        refEl.innerHTML = `<span class="ready-blink">READY (${o.refineryReadyCount})</span>`;
+      } else if (o.refineryActiveCount > 0) {
+        refEl.innerHTML = `<span class="val-warn">${fmtDur(o.nextRefinerySec)}</span>`;
+      } else {
+        refEl.textContent = '--';
+      }
+
+      document.getElementById('ovShard').textContent = o.shard || o.gameBranch || '';
+      const activeJobs = (o.refineryJobs || []).filter(j => !j.completed);
+      document.getElementById('ovRefCount').textContent = `${activeJobs.length} ACTIVE`;
+      document.getElementById('ovRefList').innerHTML = activeJobs.length
+        ? activeJobs.map(j => `
+            <div class="ov-row">
+              <div><b>${esc(j.ore)}</b> <span style="color:var(--muted)">(${j.scu} SCU · ${esc(j.station)})</span></div>
+              <div class="mono ${j.ready ? 'val-ok' : 'val-warn'}">${j.ready ? 'READY!' : fmtDur(j.remainingSec)}</div>
+            </div>`).join('')
+        : '<div style="color:var(--muted);font-size:12px">No active refinery orders</div>';
+
+      const evs = (o.events || []).slice(0, 10);
+      document.getElementById('ovEvents').innerHTML = evs.length
+        ? evs.map(e => `
+            <div class="ov-row">
+              <div><b>${esc(e.title)}</b> <span style="color:var(--muted);font-size:11px">${esc(e.detail)}</span></div>
+              <div class="mono" style="color:var(--muted);font-size:10px">${esc(e.timestamp)}</div>
+            </div>`).join('')
+        : '<div style="color:var(--muted);font-size:12px">Waiting for Game.log events...</div>';
+    }
+
+    function renderHosas() {
+      if (!profile) return;
+      const pressedL = new Set((liveJoy.left && liveJoy.left.buttons) || []);
+      const pressedR = new Set((liveJoy.right && liveJoy.right.buttons) || []);
+      document.getElementById('leftConn').textContent = (liveJoy.left && liveJoy.left.connected) ? 'CONNECTED' : 'OFFLINE';
+      document.getElementById('rightConn').textContent = (liveJoy.right && liveJoy.right.connected) ? 'CONNECTED' : 'OFFLINE';
+      const mods = liveJoy.activeModifiers || [];
+      document.getElementById('modBadge').textContent = 'MOD: ' + (mods.length ? mods.join('+').toUpperCase() : 'NONE');
+
+      const renderStick = (stick, pressedSet) => {
+        const binds = (profile.bindings || []).filter(b => b.stick === stick);
+        if (!binds.length) return '<div style="color:var(--muted);font-size:11px">No bindings mapped</div>';
+        return binds.slice(0, 38).map(b => {
+          const m = /^button(\d+)$/.exec(b.input || '');
+          const isDown = m && pressedSet.has(parseInt(m[1], 10));
+          const modTag = b.modifier ? `[${b.modifier.toUpperCase()}+] ` : '';
+          return `
+            <div class="bind-row ${isDown ? 'pressed' : ''}">
+              <span class="bind-btn">${esc(modTag + (b.input || ''))}</span>
+              <span class="bind-act">${esc(b.label || b.action)}</span>
+            </div>`;
+        }).join('');
+      };
+      document.getElementById('leftBinds').innerHTML = renderStick('left', pressedL);
+      document.getElementById('rightBinds').innerHTML = renderStick('right', pressedR);
+    }
+
+    async function loadQuickRoutes() {
+      const r = await fetch('/api/uex/routes?scu=174&budget=750000&max=10');
+      if (!r.ok) return;
+      const d = await r.json();
+      document.getElementById('ovUexSrc').textContent = d.status.source;
+      document.getElementById('ovRoutes').innerHTML = (d.routes || []).map(rt => `
+        <div class="ov-row">
+          <div><b>${esc(rt.commodity)}</b> · ${esc(rt.buyTerminal)} → ${esc(rt.sellTerminal)}</div>
+          <div class="mono val-ok">+${Math.round(rt.profitUec).toLocaleString()} aUEC (${rt.roiPct.toFixed(0)}%)</div>
+        </div>
+      `).join('');
+    }
+
+    function connectAll() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+
+      const wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
+      wsDeck.onmessage = (ev) => { try { renderDeck(JSON.parse(ev.data)); } catch {} };
+      wsDeck.onclose = () => setTimeout(() => {
+        const w = new WebSocket(`${proto}//${location.host}/ws/deck`);
+        w.onmessage = wsDeck.onmessage;
+      }, 2000);
+
+      const wsOps = new WebSocket(`${proto}//${location.host}/ws/ops`);
+      wsOps.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'ops' && msg.data) renderOps(msg.data);
+        } catch {}
+      };
+      wsOps.onclose = () => setTimeout(connectAll, 2500);
+
+      const wsJoy = new WebSocket(`${proto}//${location.host}/ws/joy`);
+      wsJoy.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'live' && msg.data) { liveJoy = msg.data; renderHosas(); }
+          else if (msg.type === 'profile' && msg.profile) { profile = msg.profile; renderHosas(); }
+        } catch {}
+      };
+    }
+
+    (async () => {
+      const [bRes, dRes, oRes] = await Promise.all([
+        fetch('/api/joy/bootstrap'),
+        fetch('/api/deck/state'),
+        fetch('/api/ops/state'),
+      ]);
+      if (bRes.ok) { const b = await bRes.json(); profile = b.profile; if (b.live) liveJoy = b.live; renderHosas(); }
+      if (dRes.ok) renderDeck(await dRes.json());
+      if (oRes.ok) renderOps(await oRes.json());
+      connectAll();
+    })();
+  </script>
+</body>
+</html>

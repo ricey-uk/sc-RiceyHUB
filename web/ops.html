@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SC-RiceyHUB · Ops, Refinery &amp; UEX Trade</title>
+  <style>
+    :root {
+      --bg-void: #060b12;
+      --bg-panel: #0b1420;
+      --bg-card: #0f1b2b;
+      --border: rgba(46, 196, 232, 0.22);
+      --accent: #2ec4e8;
+      --accent-2: #4b8cf5;
+      --ok: #38d688;
+      --warn: #ebb038;
+      --danger: #e84a3c;
+      --text: #e6f1f8;
+      --muted: #7f96a8;
+      --mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+      --sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg-void); color: var(--text);
+      font-family: var(--sans); font-size: 13px;
+    }
+    .page {
+      display: flex; flex-direction: column; min-height: 100vh;
+      padding: 12px 14px 18px; gap: 12px;
+      background:
+        radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 44%),
+        var(--bg-void);
+    }
+    .subbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 14px; border-radius: 10px;
+      background: var(--bg-panel); border: 1px solid var(--border);
+    }
+    .subtabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .subtab {
+      background: transparent; color: var(--muted);
+      border: 1px solid rgba(255,255,255,0.1); border-radius: 7px;
+      padding: 6px 12px; font-weight: 600; font-size: 12px; letter-spacing: 0.04em;
+      cursor: pointer; transition: all .15s;
+    }
+    .subtab:hover { color: var(--text); border-color: var(--accent); }
+    .subtab.active {
+      color: #031018; background: var(--accent); border-color: var(--accent);
+      box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+    .pilot-strip { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-family: var(--mono); font-size: 11px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px; border-radius: 999px;
+      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+      color: var(--text); font-weight: 600;
+    }
+    .pill.ok { border-color: color-mix(in srgb, var(--ok) 60%, transparent); color: var(--ok); }
+    .pill.warn { border-color: color-mix(in srgb, var(--warn) 60%, transparent); color: var(--warn); }
+    .pill.danger { border-color: color-mix(in srgb, var(--danger) 60%, transparent); color: var(--danger); }
+    .pill.accent { border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--accent); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+    .dot.live { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 10px;
+    }
+    .kpi {
+      background: var(--bg-panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 11px 14px;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .kpi-label { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-family: var(--mono); font-size: 20px; font-weight: 800; color: var(--text); }
+    .kpi-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .kpi.ok .kpi-val { color: var(--ok); }
+    .kpi.warn .kpi-val { color: var(--warn); }
+    .kpi.danger .kpi-val { color: var(--danger); }
+    .kpi.accent .kpi-val { color: var(--accent); }
+
+    .view { display: none; flex-direction: column; gap: 12px; }
+    .view.active { display: flex; }
+
+    .two-col { display: grid; grid-template-columns: 1.2fr 1fr; gap: 12px; }
+    @media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--bg-panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 13px 15px; display: flex; flex-direction: column; gap: 10px;
+      min-width: 0;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      border-bottom: 1px solid rgba(255,255,255,0.07); padding-bottom: 8px;
+    }
+    .card-title { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+
+    .btn {
+      background: rgba(255,255,255,0.06); color: var(--text);
+      border: 1px solid rgba(255,255,255,0.16); border-radius: 6px;
+      padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+      transition: all .15s;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn.primary { background: var(--accent); color: #04121b; border-color: var(--accent); }
+    .btn.primary:hover { filter: brightness(1.1); color: #04121b; }
+    .btn.ok { background: color-mix(in srgb, var(--ok) 20%, transparent); border-color: var(--ok); color: var(--ok); }
+    .btn.danger { background: color-mix(in srgb, var(--danger) 16%, transparent); border-color: var(--danger); color: var(--danger); }
+    .btn.sm { padding: 4px 8px; font-size: 11px; }
+
+    input, select {
+      background: var(--bg-card); color: var(--text);
+      border: 1px solid rgba(255,255,255,0.16); border-radius: 6px;
+      padding: 6px 9px; font-size: 12px; font-family: inherit;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--accent); }
+
+    /* Event Feed */
+    .feed-list { display: flex; flex-direction: column; gap: 6px; max-height: 440px; overflow-y: auto; padding-right: 4px; }
+    .ev-row {
+      display: flex; align-items: flex-start; gap: 10px;
+      padding: 8px 10px; border-radius: 7px;
+      background: var(--bg-card); border-left: 3px solid var(--accent);
+    }
+    .ev-row.ok { border-left-color: var(--ok); }
+    .ev-row.warn { border-left-color: var(--warn); }
+    .ev-row.danger { border-left-color: var(--danger); }
+    .ev-ts { font-family: var(--mono); font-size: 11px; color: var(--muted); flex-shrink: 0; }
+    .ev-body { min-width: 0; flex: 1; }
+    .ev-title { font-weight: 700; font-size: 12px; overflow-wrap: anywhere; }
+    .ev-detail { font-size: 11px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+
+    /* Sparkline */
+    .spark-wrap {
+      background: var(--bg-card); border-radius: 8px; padding: 10px;
+      border: 1px solid rgba(255,255,255,0.06);
+    }
+    .spark-svg { width: 100%; height: 90px; display: block; }
+
+    /* Refinery cards */
+    .ref-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; align-items: end; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }
+
+    .ref-list { display: flex; flex-direction: column; gap: 8px; }
+    .ref-item {
+      background: var(--bg-card); border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 9px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px;
+    }
+    .ref-item.ready {
+      border-color: var(--ok);
+      box-shadow: 0 0 18px color-mix(in srgb, var(--ok) 25%, transparent);
+      animation: readyPulse 1.8s infinite;
+    }
+    .ref-item.done { opacity: 0.55; }
+    @keyframes readyPulse {
+      0%, 100% { box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 18%, transparent); }
+      50% { box-shadow: 0 0 22px color-mix(in srgb, var(--ok) 45%, transparent); }
+    }
+    .ref-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .ref-ore { font-weight: 800; font-size: 14px; }
+    .ref-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .ref-timer { font-family: var(--mono); font-size: 16px; font-weight: 800; color: var(--warn); }
+    .ref-item.ready .ref-timer { color: var(--ok); }
+    .bar-track { height: 7px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); transition: width .4s linear; }
+    .ref-item.ready .bar-fill { background: var(--ok); }
+
+    /* Trade & Mining tables */
+    .filter-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+    .ship-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .chip {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px;
+      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+      color: var(--muted); cursor: pointer; font-family: var(--mono);
+    }
+    .chip:hover { color: var(--text); border-color: var(--accent); }
+
+    .tbl-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      text-align: left; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); padding: 8px 9px; border-bottom: 1px solid rgba(255,255,255,0.1);
+      white-space: nowrap;
+    }
+    td { padding: 8px 9px; border-bottom: 1px solid rgba(255,255,255,0.05); vertical-align: middle; }
+    tr:hover td { background: rgba(255,255,255,0.03); }
+    .num { font-family: var(--mono); text-align: right; white-space: nowrap; }
+    .profit { color: var(--ok); font-weight: 800; }
+    .tier {
+      display: inline-block; width: 22px; text-align: center; padding: 2px 0;
+      border-radius: 4px; font-weight: 800; font-family: var(--mono); font-size: 11px;
+    }
+    .tier-S { background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); }
+    .tier-A { background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--accent); }
+    .tier-B { background: color-mix(in srgb, var(--warn) 25%, transparent); color: var(--warn); }
+    .tier-C { background: rgba(255,255,255,0.1); color: var(--muted); }
+    .toast {
+      position: fixed; bottom: 16px; right: 16px; padding: 9px 14px; border-radius: 8px;
+      background: var(--bg-card); border: 1px solid var(--accent); color: var(--text);
+      font-weight: 600; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .2s;
+      z-index: 99;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="subbar">
+      <div class="subtabs">
+        <button class="subtab active" data-view="ops" onclick="setView('ops')">GAME.LOG &amp; OPS</button>
+        <button class="subtab" data-view="refinery" onclick="setView('refinery')">REFINERY TIMERS <span id="refBadge"></span></button>
+        <button class="subtab" data-view="trade" onclick="setView('trade')">UEX TRADE FINDER</button>
+        <button class="subtab" data-view="mining" onclick="setView('mining')">MINING &amp; SALVAGE</button>
+      </div>
+      <div class="pilot-strip">
+        <span class="pill" id="logStatusPill"><span class="dot" id="logDot"></span><span id="logStatusTxt">WAITING LOG</span></span>
+        <span class="pill accent" id="pilotPill">PILOT: --</span>
+        <span class="pill" id="locPill">LOC: --</span>
+        <span class="pill" id="armisticePill">ZONE: OPEN</span>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi ok" id="kpiDelta">
+        <div class="kpi-label">Session aUEC Delta</div>
+        <div class="kpi-val" id="valDelta">+0</div>
+        <div class="kpi-sub" id="subWallet">Wallet: -- aUEC</div>
+      </div>
+      <div class="kpi accent">
+        <div class="kpi-label">Earning Rate</div>
+        <div class="kpi-val" id="valRate">0 /hr</div>
+        <div class="kpi-sub" id="subUptime">Uptime: 0m</div>
+      </div>
+      <div class="kpi" id="kpiCombat">
+        <div class="kpi-label">Combat K / D</div>
+        <div class="kpi-val" id="valKD">0 / 0</div>
+        <div class="kpi-sub" id="subCombat">PvP: 0 · Ships: 0</div>
+      </div>
+      <div class="kpi warn" id="kpiRefinery">
+        <div class="kpi-label">Next Refinery Order</div>
+        <div class="kpi-val" id="valRefNext">NONE</div>
+        <div class="kpi-sub" id="subRefNext">0 active · 0 ready</div>
+      </div>
+    </div>
+
+    <!-- VIEW 1: GAME.LOG & OPS -->
+    <div class="view active" id="view-ops">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Live Game.log Event Feed</span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <span style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="logPathLabel"></span>
+              <button class="btn sm danger" onclick="resetSession()">Reset Session</button>
+            </div>
+          </div>
+          <div class="feed-list" id="eventFeed"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Session aUEC Trajectory &amp; Server Info</span>
+            <span class="pill" id="branchPill">--</span>
+          </div>
+          <div class="spark-wrap">
+            <svg class="spark-svg" id="uecSpark" viewBox="0 0 420 90" preserveAspectRatio="none"></svg>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-family:var(--mono);font-size:11px">
+            <div style="background:var(--bg-card);padding:8px 10px;border-radius:7px">
+              <div style="color:var(--muted);font-size:10px">SHARD / ENDPOINT</div>
+              <div id="infoShard" style="margin-top:3px;font-weight:700;overflow-wrap:anywhere">--</div>
+            </div>
+            <div style="background:var(--bg-card);padding:8px 10px;border-radius:7px">
+              <div style="color:var(--muted);font-size:10px">LAST COMBAT EVENT</div>
+              <div id="infoLastCombat" style="margin-top:3px;font-weight:700;overflow-wrap:anywhere">Clear</div>
+            </div>
+          </div>
+          <div class="card-head" style="margin-top:4px">
+            <span class="card-title">Active Refinery Watchlist</span>
+            <button class="btn sm" onclick="setView('refinery')">Manage Jobs</button>
+          </div>
+          <div class="ref-list" id="opsRefPreview"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 2: REFINERY TIMERS -->
+    <div class="view" id="view-refinery">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Add Refinery Work Order</span>
+          <span style="font-size:11px;color:var(--muted)">Persists locally · Live countdown synced to Stream Deck MK.2 &amp; Wayland Overlay</span>
+        </div>
+        <div class="ref-form">
+          <div class="field">
+            <label>Refinery Station</label>
+            <select id="refStation"></select>
+          </div>
+          <div class="field">
+            <label>Primary Ore</label>
+            <select id="refOre"></select>
+          </div>
+          <div class="field">
+            <label>Method</label>
+            <select id="refMethod"></select>
+          </div>
+          <div class="field">
+            <label>Yield (SCU)</label>
+            <input id="refScu" type="number" step="0.5" min="1" value="32" />
+          </div>
+          <div class="field">
+            <label>Duration (Minutes)</label>
+            <input id="refMin" type="number" step="1" min="1" value="45" />
+          </div>
+          <div class="field">
+            <label>Notes</label>
+            <input id="refNotes" type="text" placeholder="e.g. Aaron Halo MOLE run" />
+          </div>
+          <button class="btn primary" onclick="addRefineryJob()">+ Start Timer</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Work Orders</span>
+          <span style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="refTotalVal">Est. Total Value: 0 aUEC</span>
+        </div>
+        <div class="ref-list" id="refFullList"></div>
+      </div>
+    </div>
+
+    <!-- VIEW 3: UEX TRADE ROUTE FINDER -->
+    <div class="view" id="view-trade">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">UEX Corp Live Commodity &amp; Hauling Route Finder</span>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span class="pill accent" id="uexSourcePill">BUILT-IN 4.x</span>
+            <button class="btn sm" onclick="toggleKeyRow()">UEX API Key</button>
+            <button class="btn sm primary" onclick="refreshUEX()">Sync Live UEX</button>
+          </div>
+        </div>
+        <div id="uexKeyRow" style="display:none;background:var(--bg-card);padding:10px;border-radius:8px;gap:8px;align-items:center;flex-wrap:wrap">
+          <span style="font-size:11px;color:var(--muted)">Optional free key from <b>uexcorp.space/api/apps</b> (saved locally in <code>data/settings.local.json</code>):</span>
+          <input id="uexKeyInput" type="password" placeholder="Paste UEX Corp 2.0 API key..." style="min-width:260px" />
+          <button class="btn sm primary" onclick="saveUEXKey()">Save &amp; Sync</button>
+        </div>
+        <div class="filter-row">
+          <div class="field">
+            <label>Cargo Capacity (SCU)</label>
+            <input id="tradeScu" type="number" min="1" max="5000" value="174" style="width:110px" onchange="loadRoutes()" />
+          </div>
+          <div class="field">
+            <label>Budget (aUEC)</label>
+            <input id="tradeBudget" type="number" min="1000" step="50000" value="750000" style="width:135px" onchange="loadRoutes()" />
+          </div>
+          <div class="field">
+            <label>Star System</label>
+            <select id="tradeSystem" onchange="loadRoutes()">
+              <option value="all">Stanton + Pyro</option>
+              <option value="stanton">Stanton Only</option>
+              <option value="pyro">Pyro Only</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Commodity Filter</label>
+            <input id="tradeComm" type="text" placeholder="All (e.g. Gold, RMC)" oninput="loadRoutes()" />
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;padding-bottom:6px;cursor:pointer;font-size:12px">
+            <input id="tradeIllegal" type="checkbox" onchange="loadRoutes()" /> Include Vice / Illegal
+          </label>
+          <button class="btn primary" onclick="loadRoutes()">Calculate Routes</button>
+        </div>
+        <div class="ship-chips">
+          <span style="font-size:11px;color:var(--muted);align-self:center">Ship presets:</span>
+          <span class="chip" onclick="setShipScu(46)">Cutlass 46</span>
+          <span class="chip" onclick="setShipScu(72)">Corsair 72</span>
+          <span class="chip" onclick="setShipScu(114)">Zeus CL 128</span>
+          <span class="chip" onclick="setShipScu(174)">Taurus 174</span>
+          <span class="chip" onclick="setShipScu(224)">Starlancer MAX 224</span>
+          <span class="chip" onclick="setShipScu(576)">Caterpillar 576</span>
+          <span class="chip" onclick="setShipScu(696)">C2 Hercules 696</span>
+          <span class="chip" onclick="setShipScu(4608)">Hull C 4608</span>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Commodity</th>
+                <th>Buy At</th>
+                <th>Sell At</th>
+                <th class="num">SCU</th>
+                <th class="num">Buy / Sell</th>
+                <th class="num">Profit / SCU</th>
+                <th class="num">Invest</th>
+                <th class="num">Est. Profit</th>
+                <th class="num">ROI</th>
+              </tr>
+            </thead>
+            <tbody id="routesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 4: MINING & SALVAGE HELPER -->
+    <div class="view" id="view-mining">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Ore &amp; Salvage Payout Calculator</span>
+          </div>
+          <div class="filter-row">
+            <div class="field" style="flex:1;min-width:150px">
+              <label>Material</label>
+              <select id="calcMat" onchange="updateCalc()"></select>
+            </div>
+            <div class="field">
+              <label>Amount (SCU)</label>
+              <input id="calcScu" type="number" step="1" min="1" value="32" style="width:95px" oninput="updateCalc()" />
+            </div>
+            <div class="field" style="flex:1;min-width:150px">
+              <label>Refinery Method</label>
+              <select id="calcMethod" onchange="updateCalc()"></select>
+            </div>
+          </div>
+          <div class="kpi-grid" style="margin-top:6px">
+            <div class="kpi ok">
+              <div class="kpi-label">Refined / Direct Payout</div>
+              <div class="kpi-val" id="calcPayout">0 aUEC</div>
+              <div class="kpi-sub" id="calcYieldSub">Yield: 0 SCU</div>
+            </div>
+            <div class="kpi accent">
+              <div class="kpi-label">Recommended Method</div>
+              <div class="kpi-val" style="font-size:15px" id="calcBestMethod">--</div>
+              <div class="kpi-sub" id="calcHotspots">--</div>
+            </div>
+          </div>
+          <div class="card-head" style="margin-top:6px"><span class="card-title">Refinery Methods Quick Guide</span></div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Method</th><th class="num">Yield</th><th>Speed</th><th>Cost</th><th>Best Use</th></tr></thead>
+              <tbody id="methodsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">Star Citizen 4.x Mining &amp; Salvage Tier Table</span></div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Tier</th><th>Material</th><th class="num">aUEC/SCU</th><th class="num">Instab</th><th class="num">Resist</th><th>Hotspots</th></tr></thead>
+              <tbody id="materialsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let ops = null;
+    let miningRef = { materials: [], methods: [], stations: [] };
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function fmtUEC(n) { return Math.round(n || 0).toLocaleString('en-US'); }
+    function fmtSigned(n) {
+      const v = Math.round(n || 0);
+      return (v > 0 ? '+' : '') + v.toLocaleString('en-US');
+    }
+    function fmtDur(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      if (h > 0) return `${h}h ${String(m).padStart(2,'0')}m`;
+      if (m > 0) return `${m}m ${String(s).padStart(2,'0')}s`;
+      return `${s}s`;
+    }
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function setView(v) {
+      document.querySelectorAll('.subtab').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+      document.querySelectorAll('.view').forEach(p => p.classList.toggle('active', p.id === 'view-' + v));
+      if (v === 'trade') loadRoutes();
+    }
+
+    function renderOps() {
+      if (!ops) return;
+      const logDot = document.getElementById('logDot');
+      const logTxt = document.getElementById('logStatusTxt');
+      logDot.className = 'dot' + (ops.logFound ? ' live' : '');
+      logTxt.textContent = ops.mode === 'mock' ? 'MOCK OPS' : (ops.logFound ? 'GAME.LOG LIVE' : 'NO GAME.LOG');
+      document.getElementById('pilotPill').textContent = 'PILOT: ' + (ops.pilotHandle || '--');
+      document.getElementById('locPill').textContent = 'LOC: ' + (ops.location || 'Stanton');
+      const arm = document.getElementById('armisticePill');
+      arm.textContent = ops.armistice ? 'ARMISTICE ZONE' : 'WEAPONS FREE';
+      arm.className = 'pill ' + (ops.armistice ? 'ok' : 'warn');
+      document.getElementById('logPathLabel').textContent = ops.logPath || 'Auto-detecting Game.log...';
+      document.getElementById('branchPill').textContent = [ops.gameBranch, ops.gameVersion].filter(Boolean).join(' · ') || 'SC 4.x';
+      document.getElementById('infoShard').textContent = ops.shard || 'Waiting for shard...';
+      document.getElementById('infoLastCombat').textContent = ops.lastCombat || 'No combat events yet';
+
+      const kpiDelta = document.getElementById('kpiDelta');
+      kpiDelta.className = 'kpi ' + (ops.sessionDeltaUec > 0 ? 'ok' : ops.sessionDeltaUec < 0 ? 'danger' : 'accent');
+      document.getElementById('valDelta').textContent = fmtSigned(ops.sessionDeltaUec) + ' aUEC';
+      document.getElementById('subWallet').textContent = ops.uecTracked ? `Wallet: ${fmtUEC(ops.currentUec)} aUEC` : 'Awaiting gRPC uecBalance';
+      document.getElementById('valRate').textContent = fmtSigned(ops.uecPerHour) + ' /hr';
+      document.getElementById('subUptime').textContent = 'Uptime: ' + fmtDur(ops.sessionUptimeSec);
+
+      document.getElementById('valKD').textContent = `${ops.kills} / ${ops.deaths}`;
+      document.getElementById('subCombat').textContent = `PvP: ${ops.pvpKills} · Vehicles: ${ops.vehicleKills}`;
+      document.getElementById('kpiCombat').className = 'kpi ' + (ops.deaths > ops.kills ? 'danger' : ops.kills > 0 ? 'ok' : '');
+
+      const refKpi = document.getElementById('kpiRefinery');
+      if (ops.refineryReadyCount > 0) {
+        refKpi.className = 'kpi ok';
+        document.getElementById('valRefNext').textContent = ops.refineryReadyCount > 1 ? `${ops.refineryReadyCount} READY!` : 'READY!';
+        document.getElementById('subRefNext').textContent = ops.nextRefineryLabel || 'Ready for pickup';
+      } else if (ops.refineryActiveCount > 0) {
+        refKpi.className = 'kpi warn';
+        document.getElementById('valRefNext').textContent = fmtDur(ops.nextRefinerySec);
+        document.getElementById('subRefNext').textContent = ops.nextRefineryLabel || `${ops.refineryActiveCount} active`;
+      } else {
+        refKpi.className = 'kpi';
+        document.getElementById('valRefNext').textContent = 'NONE';
+        document.getElementById('subRefNext').textContent = '0 active · 0 ready';
+      }
+      document.getElementById('refBadge').textContent = ops.refineryReadyCount > 0 ? `(${ops.refineryReadyCount} READY)` : (ops.refineryActiveCount > 0 ? `(${ops.refineryActiveCount})` : '');
+
+      // Event feed
+      const feed = document.getElementById('eventFeed');
+      const events = ops.events || [];
+      if (!events.length) {
+        feed.innerHTML = '<div style="color:var(--muted);padding:14px">Listening for Star Citizen Game.log events (logins, locations, kills, ship destructions, armistice changes)...</div>';
+      } else {
+        feed.innerHTML = events.map(ev => `
+          <div class="ev-row ${esc(ev.severity || 'info')}">
+            <div class="ev-ts">${esc(ev.timestamp)}</div>
+            <div class="ev-body">
+              <div class="ev-title">${esc(ev.title)}</div>
+              ${ev.detail ? `<div class="ev-detail">${esc(ev.detail)}</div>` : ''}
+            </div>
+          </div>
+        `).join('');
+      }
+
+      renderSparkline(ops.uecHistory || []);
+      renderRefineryLists(ops.refineryJobs || []);
+    }
+
+    function renderSparkline(pts) {
+      const svg = document.getElementById('uecSpark');
+      if (!pts || pts.length < 2) {
+        svg.innerHTML = `<text x="210" y="50" text-anchor="middle" fill="#7f96a8" font-size="11" font-family="monospace">Collecting aUEC telemetry samples...</text>`;
+        return;
+      }
+      const deltas = pts.map(p => p.delta);
+      const minV = Math.min(0, ...deltas);
+      const maxV = Math.max(1000, ...deltas);
+      const span = Math.max(1, maxV - minV);
+      const W = 420, H = 86, pad = 6;
+      const coords = pts.map((p, i) => {
+        const x = pad + (i / (pts.length - 1)) * (W - pad * 2);
+        const y = H - pad - ((p.delta - minV) / span) * (H - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      const zeroY = H - pad - ((0 - minV) / span) * (H - pad * 2);
+      const area = `${pad},${zeroY.toFixed(1)} ` + coords.join(' ') + ` ${(W - pad).toFixed(1)},${zeroY.toFixed(1)}`;
+      svg.innerHTML = `
+        <line x1="${pad}" y1="${zeroY.toFixed(1)}" x2="${W-pad}" y2="${zeroY.toFixed(1)}" stroke="rgba(255,255,255,0.12)" stroke-dasharray="4 4"/>
+        <polygon points="${area}" fill="var(--accent)" opacity="0.16"/>
+        <polyline points="${coords.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linejoin="round"/>
+      `;
+    }
+
+    function renderRefineryLists(jobs) {
+      const sorted = [...jobs].sort((a, b) => {
+        if (a.completed !== b.completed) return a.completed ? 1 : -1;
+        if (a.ready !== b.ready) return a.ready ? -1 : 1;
+        return a.remainingSec - b.remainingSec;
+      });
+      const totalVal = sorted.filter(j => !j.completed).reduce((s, j) => s + (j.estValueUec || 0), 0);
+      document.getElementById('refTotalVal').textContent = `Est. Active Value: ${fmtUEC(totalVal)} aUEC`;
+
+      const cardHTML = (j, compact) => `
+        <div class="ref-item ${j.completed ? 'done' : (j.ready ? 'ready' : '')}">
+          <div class="ref-top">
+            <div>
+              <div class="ref-ore">${esc(j.ore)} <span style="font-weight:500;color:var(--muted);font-size:12px">· ${j.scu} SCU (~${fmtUEC(j.estValueUec)} aUEC)</span></div>
+              <div class="ref-meta">${esc(j.station)} · ${esc(j.method)}${j.notes ? ' · ' + esc(j.notes) : ''}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="ref-timer">${j.completed ? 'COLLECTED' : (j.ready ? 'READY!' : fmtDur(j.remainingSec))}</div>
+              ${!compact && !j.completed ? `<button class="btn sm ok" onclick="completeJob('${esc(j.id)}')">Collect</button>` : ''}
+              ${!compact ? `<button class="btn sm danger" onclick="deleteJob('${esc(j.id)}')">✕</button>` : ''}
+            </div>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${j.progressPct || 0}%"></div></div>
+        </div>
+      `;
+
+      const full = document.getElementById('refFullList');
+      full.innerHTML = sorted.length ? sorted.map(j => cardHTML(j, false)).join('') : '<div style="color:var(--muted);padding:10px">No refinery work orders yet. Add one above to track countdowns on your MFD, Overlay, and Stream Deck.</div>';
+
+      const prev = document.getElementById('opsRefPreview');
+      const active = sorted.filter(j => !j.completed).slice(0, 3);
+      prev.innerHTML = active.length ? active.map(j => cardHTML(j, true)).join('') : '<div style="color:var(--muted);font-size:12px">No active refinery jobs.</div>';
+    }
+
+    async function addRefineryJob() {
+      const payload = {
+        station: document.getElementById('refStation').value,
+        ore: document.getElementById('refOre').value,
+        method: document.getElementById('refMethod').value,
+        scu: parseFloat(document.getElementById('refScu').value) || 32,
+        durationMin: parseFloat(document.getElementById('refMin').value) || 45,
+        notes: document.getElementById('refNotes').value.trim(),
+      };
+      const r = await fetch('/api/refinery', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+      });
+      if (r.ok) {
+        const d = await r.json();
+        ops = d.ops;
+        document.getElementById('refNotes').value = '';
+        renderOps();
+        toast(`Started ${payload.ore} timer at ${payload.station}`);
+      }
+    }
+    async function completeJob(id) {
+      const r = await fetch('/api/refinery/complete', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id }) });
+      if (r.ok) { ops = (await r.json()).ops; renderOps(); toast('Refinery order marked collected'); }
+    }
+    async function deleteJob(id) {
+      const r = await fetch('/api/refinery/delete', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id }) });
+      if (r.ok) { ops = (await r.json()).ops; renderOps(); }
+    }
+    async function resetSession() {
+      const r = await fetch('/api/ops/reset', { method: 'POST' });
+      if (r.ok) { ops = await r.json(); renderOps(); toast('Session counters reset'); }
+    }
+
+    // ---- UEX Trade ----
+    function setShipScu(scu) {
+      document.getElementById('tradeScu').value = scu;
+      loadRoutes();
+    }
+    function toggleKeyRow() {
+      const row = document.getElementById('uexKeyRow');
+      row.style.display = row.style.display === 'none' ? 'flex' : 'none';
+    }
+    async function saveUEXKey() {
+      const key = document.getElementById('uexKeyInput').value.trim();
+      await fetch('/api/uex/key', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ key }) });
+      document.getElementById('uexKeyRow').style.display = 'none';
+      toast('UEX API key saved');
+      await refreshUEX();
+    }
+    async function refreshUEX() {
+      toast('Syncing UEX Corp 2.0 prices...');
+      const r = await fetch('/api/uex/refresh', { method: 'POST' });
+      const d = await r.json();
+      if (d.warning) toast(d.warning);
+      else toast(`Synced ${d.status.quoteCount} UEX terminal quotes`);
+      await loadRoutes();
+    }
+    async function loadRoutes() {
+      const scu = document.getElementById('tradeScu').value || 174;
+      const budget = document.getElementById('tradeBudget').value || 750000;
+      const system = document.getElementById('tradeSystem').value || 'all';
+      const comm = encodeURIComponent(document.getElementById('tradeComm').value.trim());
+      const illegal = document.getElementById('tradeIllegal').checked ? '1' : '0';
+      const r = await fetch(`/api/uex/routes?scu=${scu}&budget=${budget}&system=${system}&commodity=${comm}&illegal=${illegal}&max=30`);
+      const d = await r.json();
+      const pill = document.getElementById('uexSourcePill');
+      pill.textContent = `${d.status.source} (${d.status.quoteCount})`;
+      const routes = d.routes || [];
+      const tb = document.getElementById('routesBody');
+      if (!routes.length) {
+        tb.innerHTML = '<tr><td colspan="9" style="color:var(--muted);padding:14px">No profitable routes match your filters. Try increasing budget or enabling Stanton + Pyro.</td></tr>';
+        return;
+      }
+      tb.innerHTML = routes.map(rt => `
+        <tr>
+          <td>
+            <b>${esc(rt.commodity)}</b>
+            ${rt.illegal ? '<span class="pill danger" style="padding:1px 6px;font-size:10px;margin-left:4px">VICE</span>' : ''}
+            ${rt.crossSystem ? '<span class="pill warn" style="padding:1px 6px;font-size:10px;margin-left:4px">JUMP</span>' : ''}
+          </td>
+          <td>${esc(rt.buyTerminal)} <span style="color:var(--muted);font-size:11px">(${esc(rt.buySystem)})</span></td>
+          <td>${esc(rt.sellTerminal)} <span style="color:var(--muted);font-size:11px">(${esc(rt.sellSystem)})</span></td>
+          <td class="num">${rt.unitsScu}</td>
+          <td class="num">${fmtUEC(rt.buyPrice)} → ${fmtUEC(rt.sellPrice)}</td>
+          <td class="num">+${fmtUEC(rt.profitPerScu)}</td>
+          <td class="num">${fmtUEC(rt.investmentUec)}</td>
+          <td class="num profit">+${fmtUEC(rt.profitUec)} aUEC</td>
+          <td class="num">${rt.roiPct.toFixed(1)}%</td>
+        </tr>
+      `).join('');
+    }
+
+    // ---- Mining & Salvage ----
+    async function loadMiningRef() {
+      const r = await fetch('/api/ops/mining');
+      miningRef = await r.json();
+
+      document.getElementById('refStation').innerHTML = miningRef.stations.map(s => `<option>${esc(s)}</option>`).join('');
+      const ores = miningRef.materials.filter(m => m.category === 'Ore');
+      document.getElementById('refOre').innerHTML = ores.map(m => `<option>${esc(m.name)}</option>`).join('');
+      document.getElementById('refMethod').innerHTML = miningRef.methods.map(m => `<option>${esc(m.name)}</option>`).join('');
+
+      document.getElementById('calcMat').innerHTML = miningRef.materials.map((m, i) => `<option value="${i}">${esc(m.name)} (${fmtUEC(m.valuePerScu)}/SCU)</option>`).join('');
+      document.getElementById('calcMethod').innerHTML = miningRef.methods.map((m, i) => `<option value="${i}">${esc(m.name)} (${Math.round(m.yieldMult*100)}%)</option>`).join('');
+
+      document.getElementById('methodsBody').innerHTML = miningRef.methods.map(m => `
+        <tr><td><b>${esc(m.name)}</b></td><td class="num">${Math.round(m.yieldMult*100)}%</td><td>${esc(m.speed)}</td><td>${esc(m.cost)}</td><td style="color:var(--muted)">${esc(m.notes)}</td></tr>
+      `).join('');
+
+      document.getElementById('materialsBody').innerHTML = miningRef.materials.map(m => `
+        <tr>
+          <td><span class="tier tier-${esc(m.tier)}">${esc(m.tier)}</span></td>
+          <td><b>${esc(m.name)}</b> <span style="color:var(--muted);font-size:11px">${esc(m.category)}</span></td>
+          <td class="num profit">${fmtUEC(m.valuePerScu)}</td>
+          <td class="num">${m.instability ? m.instability.toFixed(1) : '--'}</td>
+          <td class="num">${m.resistance ? m.resistance + '%' : '--'}</td>
+          <td style="color:var(--muted)">${esc(m.hotspots)}</td>
+        </tr>
+      `).join('');
+      updateCalc();
+    }
+
+    function updateCalc() {
+      const mat = miningRef.materials[parseInt(document.getElementById('calcMat').value, 10) || 0];
+      const meth = miningRef.methods[parseInt(document.getElementById('calcMethod').value, 10) || 0];
+      const scu = parseFloat(document.getElementById('calcScu').value) || 0;
+      if (!mat) return;
+      const mult = mat.category === 'Salvage' ? 1.0 : (meth ? meth.yieldMult : 0.95);
+      const yieldScu = scu * mult;
+      const payout = yieldScu * mat.valuePerScu;
+      document.getElementById('calcPayout').textContent = fmtUEC(payout) + ' aUEC';
+      document.getElementById('calcYieldSub').textContent = `${yieldScu.toFixed(1)} SCU @ ${fmtUEC(mat.valuePerScu)} aUEC/SCU`;
+      document.getElementById('calcBestMethod').textContent = mat.bestMethod;
+      document.getElementById('calcHotspots').textContent = mat.hotspots;
+    }
+
+    function connectOpsWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}/ws/ops`);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'ops' && msg.data) {
+            ops = msg.data;
+            renderOps();
+          }
+        } catch {}
+      };
+      ws.onclose = () => setTimeout(connectOpsWS, 2000);
+    }
+
+    window.addEventListener('message', (ev) => {
+      if (ev.data && ev.data.type === 'hub_theme' && ev.data.theme) {
+        const t = ev.data.theme;
+        const r = document.documentElement.style;
+        if (t.bgVoid) r.setProperty('--bg-void', t.bgVoid);
+        if (t.bgCard) r.setProperty('--bg-panel', t.bgCard);
+        if (t.primary) r.setProperty('--accent', t.primary);
+        if (t.secondary) r.setProperty('--accent-2', t.secondary);
+        if (t.ok) r.setProperty('--ok', t.ok);
+        if (t.warn) r.setProperty('--warn', t.warn);
+        if (t.danger) r.setProperty('--danger', t.danger);
+      }
+    });
+
+    (async () => {
+      await loadMiningRef();
+      const r = await fetch('/api/ops/state');
+      if (r.ok) { ops = await r.json(); renderOps(); }
+      loadRoutes();
+      connectOpsWS();
+    })();
+  </script>
+</body>
+</html>

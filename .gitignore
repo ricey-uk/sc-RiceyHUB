@@ -1,0 +1,20 @@
+# Compiled binaries
+sc-riceyhub
+*.exe
+*.test
+*.out
+
+# Local user data, caches & secrets
+ship-cache/
+data/*.local.json
+profiles/*.local.json
+uex-cache/
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Editor & OS files
+.DS_Store
+*.swp
+*~

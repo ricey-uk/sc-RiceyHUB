@@ -1,0 +1,117 @@
+{
+  "ship.power": {
+    "keys": ["u"],
+    "hold_ms": 60,
+    "description": "Toggle ship powerplants (SC default: U)"
+  },
+  "ship.engines": {
+    "keys": ["i"],
+    "hold_ms": 60,
+    "description": "Toggle ship engines (SC default: I)"
+  },
+  "ship.shields": {
+    "keys": ["o"],
+    "hold_ms": 60,
+    "description": "Toggle ship shields (SC default: O)"
+  },
+  "ship.weapons": {
+    "keys": ["p"],
+    "hold_ms": 60,
+    "description": "Toggle ship weapons power (SC default: P)"
+  },
+  "ship.landing_gear": {
+    "keys": ["n"],
+    "hold_ms": 60,
+    "description": "Toggle landing gear (SC default: N)"
+  },
+  "ship.vtol": {
+    "keys": ["k"],
+    "hold_ms": 60,
+    "description": "Toggle VTOL thrusters (SC default: K)"
+  },
+  "ship.transform": {
+    "keys": ["rightalt", "k"],
+    "hold_ms": 60,
+    "description": "Toggle ship wing/hull configuration (SC default: RightAlt+K)"
+  },
+  "ship.doors": {
+    "keys": ["rightalt", "o"],
+    "hold_ms": 60,
+    "description": "Open/close exterior doors (edit to match your SC bind)"
+  },
+  "ship.door_locks": {
+    "keys": ["rightalt", "l"],
+    "hold_ms": 60,
+    "description": "Lock/unlock exterior doors (edit to match your SC bind)"
+  },
+  "ship.lights": {
+    "keys": ["l"],
+    "hold_ms": 60,
+    "description": "Toggle ship headlights (SC default: L)"
+  },
+  "ship.coupled": {
+    "keys": ["c"],
+    "hold_ms": 60,
+    "description": "Toggle IFCS Coupled / Decoupled mode (SC default: C)"
+  },
+  "ship.cruise": {
+    "keys": ["leftalt", "c"],
+    "hold_ms": 60,
+    "description": "Toggle Cruise Control (SC default: LeftAlt+C)"
+  },
+  "ship.speed_limiter": {
+    "keys": ["leftalt", "m"],
+    "hold_ms": 60,
+    "description": "Toggle Speed Limiter (edit to match your SC bind)"
+  },
+  "ship.esp": {
+    "keys": ["rightalt", "e"],
+    "hold_ms": 60,
+    "description": "Toggle IFCS ESP (edit to match your SC bind)"
+  },
+  "ship.gsafe": {
+    "keys": ["rightalt", "g"],
+    "hold_ms": 60,
+    "description": "Toggle IFCS G-Safe (edit to match your SC bind)"
+  },
+  "ship.light_amp": {
+    "keys": ["rightalt", "t"],
+    "hold_ms": 60,
+    "description": "Toggle Flight / Turret Light Amplification (edit to match your SC bind)"
+  },
+  "ship.quantum": {
+    "keys": ["b"],
+    "hold_ms": 60,
+    "description": "Quantum spool / engage (SC default: tap B)"
+  },
+  "ship.master_mode": {
+    "keys": ["b"],
+    "hold_ms": 450,
+    "description": "Switch Master Mode SCM / NAV (SC default: hold B)"
+  },
+  "ship.ping": {
+    "keys": ["tab"],
+    "hold_ms": 350,
+    "description": "Radar Ping (SC default: Tab)"
+  },
+  "ship.decoy": {
+    "keys": ["h"],
+    "hold_ms": 60,
+    "description": "Launch Decoy countermeasure (SC default: H)"
+  },
+  "ship.noise": {
+    "keys": ["j"],
+    "hold_ms": 60,
+    "description": "Launch Noise field countermeasure (SC default: J)"
+  },
+  "ship.gimbal": {
+    "keys": ["g"],
+    "hold_ms": 60,
+    "description": "Toggle Gimbal Lock / Mode (SC default: G)"
+  },
+  "ship.staggered_fire": {
+    "keys": ["rightalt", "x"],
+    "hold_ms": 60,
+    "description": "Toggle Staggered Fire (edit to match your SC bind)"
+  }
+}
