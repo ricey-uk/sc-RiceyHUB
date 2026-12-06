@@ -9,6 +9,7 @@ ship-cache/
 data/*.local.json
 profiles/*.local.json
 uex-cache/
+sc*.png
 
 # Python caches
 __pycache__/

@@ -256,6 +256,8 @@
     }
 
     (async () => {
+      const qTab = (new URLSearchParams(location.search).get('tab') || '').toLowerCase();
+      if (['mfd','joy','ops','cheatsheet','overlay'].includes(qTab)) selectTab(qTab);
       const tr = await fetch('/api/deck/themes');
       if (tr.ok) {
         themes = await tr.json();
@@ -266,8 +268,6 @@
           sel.appendChild(opt);
         });
       }
-      const qTab = (new URLSearchParams(location.search).get('tab') || '').toLowerCase();
-      if (['mfd','joy','ops','cheatsheet','overlay'].includes(qTab)) selectTab(qTab);
       connectHubStreams();
     })();
   </script>

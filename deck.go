@@ -898,15 +898,35 @@ func DetectManufacturerTheme(manufacturer, shipName string) string {
 }
 
 func formatShipDisplayName(className, rawName string) string {
-	src := strings.TrimSpace(className)
-	if src == "" {
-		src = strings.TrimSpace(rawName)
+	// Prefer className only when it carries the SC ship identifier (e.g. "ANVL_C8R_Pisces");
+	// generic role strings like "Light Fighter" fall back to rawName (e.g. "AEGS_GLADIUS_2942").
+	cls := strings.TrimSpace(className)
+	raw := strings.TrimSpace(rawName)
+	src := raw
+	if strings.Contains(cls, "_") {
+		src = cls
+	} else if src == "" {
+		src = cls
 	}
 	if src == "" {
 		return "UNKNOWN VESSEL"
 	}
 	src = reTrailingDigits.ReplaceAllString(src, "")
+	// Also strip short 4-digit mock/instance suffixes like "_2942"
 	parts := strings.Split(strings.ReplaceAll(src, "-", "_"), "_")
+	if len(parts) > 2 {
+		last := parts[len(parts)-1]
+		allDigits := len(last) >= 4
+		for _, r := range last {
+			if r < '0' || r > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			parts = parts[:len(parts)-1]
+		}
+	}
 	mfgMap := map[string]string{
 		"AEGS": "AEGIS",
 		"ANVL": "ANVIL",
