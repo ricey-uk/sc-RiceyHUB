@@ -422,14 +422,12 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	}
 
 	d.snap.HasVehicle = true
-	shipName := strings.TrimSpace(asString(vs["name"]))
-	if shipName == "" {
-		shipName = "UNKNOWN VESSEL"
-	}
-	d.snap.ShipName = strings.ToUpper(shipName)
-
+	rawName := strings.TrimSpace(asString(vs["name"]))
 	mfg := strings.TrimSpace(asString(vs["manufacturer"]))
 	cls := strings.TrimSpace(asString(vs["className"]))
+	shipName := formatShipDisplayName(cls, rawName)
+	d.snap.ShipName = shipName
+
 	vtype := cleanEnumValue(asString(vs["type"]), "VEHICLE_TYPE_")
 	var classParts []string
 	for _, p := range []string{mfg, cls, vtype} {
@@ -439,7 +437,7 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	}
 	d.snap.ShipClass = strings.Join(classParts, " • ")
 
-	if themeID := DetectManufacturerTheme(mfg, shipName); themeID != "" {
+	if themeID := DetectManufacturerTheme(mfg, rawName+" "+cls); themeID != "" {
 		if theme, ok := ManufacturerThemes[themeID]; ok {
 			d.snap.ThemeID = themeID
 			d.snap.Theme = theme
@@ -583,7 +581,7 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	}
 	d.snap.Tiles["tile.annunciator"] = annTile
 
-	// Shields tile
+	// Shields tile (live percentage when provided; SC 4.10 fallback via power + annunciators.shld)
 	if shldPct, ok := toPctInt(shld["level"]); ok {
 		tone := "primary"
 		if shldPct < 25 {
@@ -614,24 +612,60 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			Pct:   &p,
 			Faces: faces,
 		}
+	} else {
+		shldAnn := d.snap.Annunciators["shld"]
+		if !shldOn || shldAnn == "off" {
+			p := 0
+			d.snap.Tiles["tile.shields"] = DeckTileState{
+				ID: "tile.shields", Title: "SHIELDS", Value: "OFF", Sub: "STANDBY", Tone: "muted", Pct: &p, Faces: []int{0, 0, 0, 0},
+			}
+		} else if strings.HasPrefix(shldAnn, "major") {
+			p := 15
+			d.snap.Tiles["tile.shields"] = DeckTileState{
+				ID: "tile.shields", Title: "SHIELDS", Value: "LOW", Sub: "CRITICAL", Tone: "danger", Pct: &p, Faces: []int{15, 15, 15, 15},
+			}
+		} else if strings.HasPrefix(shldAnn, "minor") {
+			p := 50
+			d.snap.Tiles["tile.shields"] = DeckTileState{
+				ID: "tile.shields", Title: "SHIELDS", Value: "WARN", Sub: "DEGRADED", Tone: "warn", Pct: &p, Faces: []int{50, 50, 50, 50},
+			}
+		} else {
+			p := 100
+			d.snap.Tiles["tile.shields"] = DeckTileState{
+				ID: "tile.shields", Title: "SHIELDS", Value: "ON", Sub: "NOMINAL", Tone: "primary", Pct: &p, Faces: []int{100, 100, 100, 100},
+			}
+		}
 	}
 
-	// Hull tile
+	// Hull tile (SC 4.10 sends health=0 on some intact landed ships; cross-check with power + hit annunciator)
 	if hullPct, ok := toPctInt(vs["health"]); ok {
-		tone := "ok"
-		if hullPct < 35 {
-			tone = "danger"
-		} else if hullPct < 70 {
-			tone = "warn"
-		}
-		p := hullPct
-		d.snap.Tiles["tile.hull"] = DeckTileState{
-			ID:    "tile.hull",
-			Title: "HULL",
-			Value: fmt.Sprintf("%d%%", hullPct),
-			Sub:   ternary(asBool(fst["isLanded"]), "LANDED", "FLIGHT"),
-			Tone:  tone,
-			Pct:   &p,
+		hitAnn := d.snap.Annunciators["hit"]
+		if hullPct == 0 && pwrOn && (hitAnn == "nominal" || hitAnn == "off") {
+			p := 100
+			d.snap.Tiles["tile.hull"] = DeckTileState{
+				ID:    "tile.hull",
+				Title: "HULL",
+				Value: "OK",
+				Sub:   ternary(asBool(fst["isLanded"]), "LANDED", "NOMINAL"),
+				Tone:  "ok",
+				Pct:   &p,
+			}
+		} else {
+			tone := "ok"
+			if hullPct < 35 {
+				tone = "danger"
+			} else if hullPct < 70 {
+				tone = "warn"
+			}
+			p := hullPct
+			d.snap.Tiles["tile.hull"] = DeckTileState{
+				ID:    "tile.hull",
+				Title: "HULL",
+				Value: fmt.Sprintf("%d%%", hullPct),
+				Sub:   ternary(asBool(fst["isLanded"]), "LANDED", "FLIGHT"),
+				Tone:  tone,
+				Pct:   &p,
+			}
 		}
 	}
 
@@ -861,6 +895,49 @@ func DetectManufacturerTheme(manufacturer, shipName string) string {
 		}
 	}
 	return ""
+}
+
+func formatShipDisplayName(className, rawName string) string {
+	src := strings.TrimSpace(className)
+	if src == "" {
+		src = strings.TrimSpace(rawName)
+	}
+	if src == "" {
+		return "UNKNOWN VESSEL"
+	}
+	src = reTrailingDigits.ReplaceAllString(src, "")
+	parts := strings.Split(strings.ReplaceAll(src, "-", "_"), "_")
+	mfgMap := map[string]string{
+		"AEGS": "AEGIS",
+		"ANVL": "ANVIL",
+		"CRUS": "CRUSADER",
+		"DRAK": "DRAKE",
+		"ORIG": "ORIGIN",
+		"MIRA": "MIRAI",
+		"ESPR": "ESPERIA",
+		"KRIG": "KRUGER",
+		"TMBL": "TUMBRIL",
+		"GRIN": "GREYCAT",
+		"GAMA": "GATAC",
+	}
+	clean := make([]string, 0, len(parts))
+	for i, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		u := strings.ToUpper(p)
+		if i == 0 {
+			if full, ok := mfgMap[u]; ok {
+				u = full
+			}
+		}
+		clean = append(clean, u)
+	}
+	if len(clean) == 0 {
+		return "UNKNOWN VESSEL"
+	}
+	return strings.Join(clean, " ")
 }
 
 func formatKeyHint(km KeyMap, action string) string {

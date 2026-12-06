@@ -229,6 +229,23 @@ func (h *Hub) SetNativeActions(actions []TriggerableActionInfo) {
 	}
 }
 
+func parseFlexibleInt64(raw json.RawMessage) (int64, bool) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0, false
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		s = s[1 : len(s)-1]
+	}
+	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return i, true
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return int64(f), true
+	}
+	return 0, false
+}
+
 func (h *Hub) BroadcastTelemetry(msg []byte) {
 	var probe struct {
 		Events *struct {
@@ -236,7 +253,7 @@ func (h *Hub) BroadcastTelemetry(msg []byte) {
 		} `json:"events"`
 		Actor *struct {
 			State *struct {
-				UECBalance *float64 `json:"uecBalance"`
+				UECBalance json.RawMessage `json:"uecBalance"`
 			} `json:"state"`
 		} `json:"actor"`
 	}
@@ -261,9 +278,8 @@ func (h *Hub) BroadcastTelemetry(msg []byte) {
 	if ops != nil {
 		var uec int64
 		hasUEC := false
-		if probe.Actor != nil && probe.Actor.State != nil && probe.Actor.State.UECBalance != nil {
-			uec = int64(*probe.Actor.State.UECBalance)
-			hasUEC = true
+		if probe.Actor != nil && probe.Actor.State != nil {
+			uec, hasUEC = parseFlexibleInt64(probe.Actor.State.UECBalance)
 		}
 		h.deck.mu.RLock()
 		shipName := h.deck.snap.ShipName

@@ -228,7 +228,12 @@
           if (msg.type === 'ops' && msg.data) {
             const o = msg.data;
             const uec = document.getElementById('uecChip');
-            uec.textContent = 'aUEC ' + fmtCompact(o.sessionDeltaUec);
+            if (o.uecTracked && o.currentUec > 0) {
+              const wallet = fmtCompact(o.currentUec).replace(/^\+/, '');
+              uec.textContent = o.sessionDeltaUec !== 0 ? `aUEC ${wallet} (${fmtCompact(o.sessionDeltaUec)})` : `aUEC ${wallet}`;
+            } else {
+              uec.textContent = 'aUEC ' + fmtCompact(o.sessionDeltaUec);
+            }
             uec.className = 'chip ' + (o.sessionDeltaUec >= 0 ? 'ok' : 'warn');
 
             const ref = document.getElementById('refChip');

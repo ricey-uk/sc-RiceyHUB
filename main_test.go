@@ -277,3 +277,51 @@ func TestUnifiedHTTPAPIAndOverlayToggle(t *testing.T) {
 		t.Fatalf("/api/uex/routes failed: %d", rr4.Code)
 	}
 }
+
+func TestSC410LiveFrameQuirks(t *testing.T) {
+	km := DefaultKeyMap()
+	hub := NewHub("dry-run", km)
+	ops := NewOpsManager("", "", false, func(s OpsSnapshot) {
+		hub.BroadcastOps(s)
+	})
+	hub.AttachOps(ops)
+
+	// Real SC 4.10.201 frame: string int64 uecBalance, GUID ship name, missing shields object, health=0 while nominal
+	liveFrame := []byte(`{
+		"actor": {
+			"state": { "uecBalance": "6320476" }
+		},
+		"vehicle": {
+			"state": {
+				"name": "ANVL_C8R_Pisces_932454474745",
+				"className": "ANVL_C8R_Pisces",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"health": 0,
+				"power": { "powerplants": true, "shieldGenerators": true, "shieldEmitters": true },
+				"annunciators": { "pwr": "ANNUNCIATOR_STATE_NOMINAL", "shld": "ANNUNCIATOR_STATE_NOMINAL", "hit": "ANNUNCIATOR_STATE_NOMINAL" },
+				"flight": { "state": { "isLanded": true }, "instruments": { "speed": 0.0 } }
+			}
+		}
+	}`)
+
+	hub.BroadcastTelemetry(liveFrame)
+
+	osnap := ops.Snapshot()
+	if !osnap.UECTracked || osnap.CurrentUEC != 6320476 {
+		t.Fatalf("expected string uecBalance 6320476 tracked, got tracked=%v cur=%d", osnap.UECTracked, osnap.CurrentUEC)
+	}
+
+	var ds DeckStateSnapshot
+	if err := json.Unmarshal(hub.DeckStateJSON(), &ds); err != nil {
+		t.Fatal(err)
+	}
+	if ds.ShipName != "ANVIL C8R PISCES" {
+		t.Fatalf("expected ANVIL C8R PISCES, got %q", ds.ShipName)
+	}
+	if ds.Tiles["tile.shields"].Value != "ON" || ds.Tiles["tile.shields"].Tone != "primary" {
+		t.Fatalf("expected SC 4.10 shields fallback ON/primary, got %+v", ds.Tiles["tile.shields"])
+	}
+	if ds.Tiles["tile.hull"].Value != "OK" || ds.Tiles["tile.hull"].Tone != "ok" {
+		t.Fatalf("expected SC 4.10 hull fallback OK/ok, got %+v", ds.Tiles["tile.hull"])
+	}
+}

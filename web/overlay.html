@@ -279,7 +279,8 @@
         document.getElementById('mHullTxt').textContent = hull.value || '--%';
       }
       if (spd) {
-        document.getElementById('mSpd').textContent = `${spd.value} ${spd.sub || ''}`.trim();
+        const mode = spd.extra || 'SCM';
+        document.getElementById('mSpd').textContent = `${spd.value} m/s · ${mode}`;
       }
     }
 
@@ -289,7 +290,12 @@
       applyMode(o.overlayMode || 'mini');
 
       const uec = document.getElementById('mUec');
-      uec.textContent = fmtCompact(o.sessionDeltaUec);
+      if (o.uecTracked && o.currentUec > 0) {
+        const wallet = fmtCompact(o.currentUec).replace(/^\+/, '');
+        uec.textContent = o.sessionDeltaUec !== 0 ? `${wallet} (${fmtCompact(o.sessionDeltaUec)})` : wallet;
+      } else {
+        uec.textContent = fmtCompact(o.sessionDeltaUec);
+      }
       uec.className = o.sessionDeltaUec >= 0 ? 'val-ok' : 'val-danger';
       document.getElementById('mKD').textContent = `${o.kills}/${o.deaths}`;
       document.getElementById('mLoc').textContent = o.location || 'Stanton';
