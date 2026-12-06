@@ -1080,6 +1080,7 @@ func main() {
 	cacheDir := flag.String("cache-dir", "ship-cache", "Directory for cached top-down ship silhouettes")
 	uexCacheDir := flag.String("uex-cache", "uex-cache", "Directory for cached UEX Corp commodity prices")
 	launchOverlay := flag.Bool("overlay", false, "Auto-launch the native KDE Plasma Wayland overlay runner")
+	overlayMonitor := flag.String("overlay-monitor", "", "Optional Wayland monitor connector for the overlay (e.g. DP-1, DP-2)")
 	flag.Parse()
 
 	km, loadedFromFile, err := LoadKeyMap(*keymapPath)
@@ -1188,7 +1189,11 @@ func main() {
 				log.Printf("Overlay script not found at %s", script)
 				return
 			}
-			cmd := exec.CommandContext(ctx, "python3", script, "--url", fmt.Sprintf("http://127.0.0.1:%s", port))
+			args := []string{script, "--url", fmt.Sprintf("http://127.0.0.1:%s", port)}
+			if strings.TrimSpace(*overlayMonitor) != "" {
+				args = append(args, "--monitor", strings.TrimSpace(*overlayMonitor))
+			}
+			cmd := exec.CommandContext(ctx, "python3", args...)
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
 			if err := cmd.Run(); err != nil && ctx.Err() == nil {

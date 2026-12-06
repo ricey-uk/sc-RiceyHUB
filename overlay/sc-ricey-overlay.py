@@ -24,7 +24,7 @@ from __future__ import annotations
 import argparse
 import base64
 import ctypes
-import hashlib
+import ctypes.util
 import json
 import os
 import signal
@@ -34,15 +34,41 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 
-# Gtk4LayerShell MUST be linked before libwayland-client initializes.
-try:
-    ctypes.CDLL("libgtk4-layer-shell.so")
-except OSError:
-    try:
-        ctypes.CDLL("libgtk4-layer-shell.so.0")
-    except OSError:
-        pass
+
+def _ensure_layer_shell_preloaded() -> None:
+    """
+    gtk4-layer-shell MUST be linked via LD_PRELOAD before libwayland-client loads,
+    otherwise Gtk4LayerShell.init_for_window() cannot intercept wl_display_get_registry.
+    If not yet preloaded, transparently re-exec with LD_PRELOAD set.
+    """
+    if os.environ.get("SC_RICEY_PRELOADED") == "1":
+        return
+    if os.environ.get("XDG_SESSION_TYPE", "").lower() != "wayland" and not os.environ.get("WAYLAND_DISPLAY"):
+        return
+
+    candidates = [
+        "/usr/lib/libgtk4-layer-shell.so",
+        "/usr/lib/libgtk4-layer-shell.so.0",
+        "/usr/lib64/libgtk4-layer-shell.so",
+        "/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0",
+    ]
+    found = next((p for p in candidates if os.path.exists(p)), None)
+    if not found:
+        lib = ctypes.util.find_library("gtk4-layer-shell")
+        if lib:
+            found = lib
+
+    if found and found not in os.environ.get("LD_PRELOAD", ""):
+        env = os.environ.copy()
+        prev = env.get("LD_PRELOAD", "").strip()
+        env["LD_PRELOAD"] = f"{found}:{prev}" if prev else found
+        env["SC_RICEY_PRELOADED"] = "1"
+        os.execvpe(sys.executable, [sys.executable, *sys.argv], env)
+
+
+_ensure_layer_shell_preloaded()
 
 import cairo
 import gi
@@ -52,15 +78,11 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Gdk, GLib, Gtk, WebKit
 
-HAS_LAYER_SHELL = False
 try:
     gi.require_version("Gtk4LayerShell", "1.0")
     from gi.repository import Gtk4LayerShell
-
-    HAS_LAYER_SHELL = Gtk4LayerShell.is_supported()
 except (ValueError, ImportError):
     Gtk4LayerShell = None
-    HAS_LAYER_SHELL = False
 
 
 class _TinyWSClient:
@@ -175,40 +197,97 @@ class _BufferedSock:
         return out
 
 
+def _pick_monitor(display: Gdk.Display | None, preferred_connector: str) -> Gdk.Monitor | None:
+    if display is None:
+        return None
+    monitors = display.get_monitors()
+    n = monitors.get_n_items()
+    if n == 0:
+        return None
+
+    pref = (preferred_connector or "").strip().lower()
+    origin_mon = None
+    first_mon = monitors.get_item(0)
+
+    for i in range(n):
+        mon = monitors.get_item(i)
+        conn = (mon.get_connector() or "").lower()
+        geo = mon.get_geometry()
+        if pref and conn == pref:
+            return mon
+        if geo.x == 0 and geo.y == 0:
+            origin_mon = mon
+
+    return origin_mon or first_mon
+
+
 class SCRiceyOverlayApp(Gtk.Application):
-    def __init__(self, base_url: str, start_mode: str = "mini"):
+    def __init__(self, base_url: str, start_mode: str = "", monitor_name: str = ""):
         super().__init__(application_id="uk.ricey.SCRiceyHUB.Overlay")
         self.base_url = base_url.rstrip("/")
-        self.mode = start_mode
+        self.mode = start_mode or self._fetch_initial_mode()
+        self.monitor_name = monitor_name
+        self.use_layer_shell = False
         self.win: Gtk.ApplicationWindow | None = None
         self.webview: WebKit.WebView | None = None
         self.ws_client: _TinyWSClient | None = None
 
+    def _fetch_initial_mode(self) -> str:
+        try:
+            with urllib.request.urlopen(f"{self.base_url}/api/overlay/mode", timeout=2) as r:
+                d = json.loads(r.read().decode("utf-8"))
+                m = str(d.get("mode") or "mini").lower()
+                if m in ("mini", "expanded", "hidden"):
+                    return m
+        except Exception:
+            pass
+        return "mini"
+
     def do_activate(self):
+        if self.win is not None:
+            self.win.present()
+            return
+
         self.win = Gtk.ApplicationWindow(application=self)
         self.win.set_title("SC-RiceyHUB Overlay")
         self.win.set_decorated(False)
         self.win.set_resizable(False)
 
+        display = Gdk.Display.get_default()
+
         # Transparent GTK4 window CSS
         css = Gtk.CssProvider()
         css.load_from_data(b"window, window.background { background: transparent; background-color: transparent; }")
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
 
-        if HAS_LAYER_SHELL:
+        # IMPORTANT: Check Gtk4LayerShell.is_supported() AFTER GTK connects to Wayland!
+        self.use_layer_shell = Gtk4LayerShell is not None and bool(Gtk4LayerShell.is_supported())
+        if self.use_layer_shell:
             Gtk4LayerShell.init_for_window(self.win)
             Gtk4LayerShell.set_namespace(self.win, "sc-riceyhub-overlay")
             Gtk4LayerShell.set_layer(self.win, Gtk4LayerShell.Layer.OVERLAY)
             Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.TOP, True)
             Gtk4LayerShell.set_margin(self.win, Gtk4LayerShell.Edge.TOP, 8)
             Gtk4LayerShell.set_exclusive_zone(self.win, -1)
-            print("[SC-RiceyHUB Overlay] KDE/Wayland Gtk4LayerShell OVERLAY active (true click-through ready)", flush=True)
+
+            mon = _pick_monitor(display, self.monitor_name)
+            if mon is not None:
+                Gtk4LayerShell.set_monitor(self.win, mon)
+                conn = mon.get_connector() or "default"
+                geo = mon.get_geometry()
+                print(
+                    f"[SC-RiceyHUB Overlay] KDE/Wayland Gtk4LayerShell OVERLAY active on {conn} ({geo.width}x{geo.height} at {geo.x},{geo.y})",
+                    flush=True,
+                )
+            else:
+                print("[SC-RiceyHUB Overlay] KDE/Wayland Gtk4LayerShell OVERLAY active", flush=True)
         else:
             print(
-                "[SC-RiceyHUB Overlay] gtk4-layer-shell not found; running in floating GTK4 fallback mode.\n"
-                "  For true Wayland always-on-top click-through above fullscreen Star Citizen, install:\n"
+                "[SC-RiceyHUB Overlay] Gtk4LayerShell not active; running in floating GTK4 fallback mode.\n"
+                "  Ensure you are on Wayland and have gtk4-layer-shell installed:\n"
                 "    sudo pacman -S gtk4-layer-shell",
                 flush=True,
             )
@@ -227,8 +306,12 @@ class SCRiceyOverlayApp(Gtk.Application):
         self.win.add_controller(key_ctrl)
 
         self.win.set_child(self.webview)
-        self.win.connect("realize", lambda _w: self._apply_mode(self.mode))
-        self.win.present()
+        self.win.connect("map", lambda _w: GLib.idle_add(self._apply_input_region))
+
+        # Apply initial geometry & keyboard mode before presenting
+        self._apply_mode(self.mode)
+        if self.mode != "hidden":
+            self.win.present()
 
         ws_url = self.base_url.replace("https://", "wss://").replace("http://", "ws://") + "/ws/ops?client=overlay"
         self.ws_client = _TinyWSClient(ws_url, self._on_ws_message)
@@ -243,8 +326,6 @@ class SCRiceyOverlayApp(Gtk.Application):
     def _post_mode(self, mode: str):
         def _send():
             try:
-                import urllib.request
-
                 req = urllib.request.Request(
                     f"{self.base_url}/api/overlay/mode",
                     data=json.dumps({"mode": mode}).encode("utf-8"),
@@ -264,6 +345,19 @@ class SCRiceyOverlayApp(Gtk.Application):
             if new_mode != self.mode:
                 GLib.idle_add(self._apply_mode, new_mode)
 
+    def _apply_input_region(self):
+        if self.win is None:
+            return False
+        surface = self.win.get_surface()
+        if surface is None:
+            return False
+        if self.mode == "mini":
+            # Empty Cairo region makes every pixel 100% click-through to Star Citizen!
+            surface.set_input_region(cairo.Region())
+        else:
+            surface.set_input_region(None)
+        return False
+
     def _apply_mode(self, mode: str):
         self.mode = mode
         if self.win is None:
@@ -273,24 +367,24 @@ class SCRiceyOverlayApp(Gtk.Application):
             self.win.set_visible(False)
             return False
 
-        self.win.set_visible(True)
-        surface = self.win.get_surface()
-
         if mode == "expanded":
+            if self.webview is not None:
+                self.webview.set_size_request(1160, 680)
             self.win.set_default_size(1160, 680)
             self.win.set_size_request(1160, 680)
-            if HAS_LAYER_SHELL:
+            if self.use_layer_shell:
                 Gtk4LayerShell.set_keyboard_mode(self.win, Gtk4LayerShell.KeyboardMode.ON_DEMAND)
-            if surface is not None:
-                surface.set_input_region(None)
         else:  # mini (click-through)
+            if self.webview is not None:
+                self.webview.set_size_request(1240, 62)
             self.win.set_default_size(1240, 62)
             self.win.set_size_request(1240, 62)
-            if HAS_LAYER_SHELL:
+            if self.use_layer_shell:
                 Gtk4LayerShell.set_keyboard_mode(self.win, Gtk4LayerShell.KeyboardMode.NONE)
-            if surface is not None:
-                # Empty Cairo region makes every pixel 100% click-through to Star Citizen!
-                surface.set_input_region(cairo.Region())
+
+        self.win.set_visible(True)
+        self.win.queue_resize()
+        GLib.idle_add(self._apply_input_region)
         return False
 
     def do_shutdown(self):
@@ -302,11 +396,12 @@ class SCRiceyOverlayApp(Gtk.Application):
 def main():
     parser = argparse.ArgumentParser(description="SC-RiceyHUB KDE Wayland In-Game Overlay")
     parser.add_argument("--url", default="http://127.0.0.1:8080", help="Running sc-riceyhub server URL")
-    parser.add_argument("--mode", default="mini", choices=["mini", "expanded", "hidden"], help="Initial overlay mode")
+    parser.add_argument("--mode", default="", choices=["", "mini", "expanded", "hidden"], help="Initial overlay mode (default: sync from server)")
+    parser.add_argument("--monitor", default="", help="Preferred Wayland monitor connector (e.g. DP-1, DP-2)")
     args = parser.parse_args()
 
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    app = SCRiceyOverlayApp(base_url=args.url, start_mode=args.mode)
+    app = SCRiceyOverlayApp(base_url=args.url, start_mode=args.mode, monitor_name=args.monitor)
     return app.run(None)
 
 
