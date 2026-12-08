@@ -362,7 +362,11 @@ func (c *UEXClient) FindTradeRoutes(q TradeQuery) []TradeRoute {
 	sysFilter := strings.ToLower(strings.TrimSpace(q.System))
 	commFilter := strings.ToLower(strings.TrimSpace(q.Commodity))
 
-	byCommodity := make(map[string][]CommodityPriceEntry)
+	type commSide struct {
+		buys  []CommodityPriceEntry
+		sells []CommodityPriceEntry
+	}
+	byCommodity := make(map[string]*commSide, 32)
 	for _, e := range entries {
 		if e.Illegal && !q.IncludeIllegal {
 			continue
@@ -373,31 +377,48 @@ func (c *UEXClient) FindTradeRoutes(q TradeQuery) []TradeRoute {
 		if sysFilter != "" && sysFilter != "all" && !strings.EqualFold(e.System, sysFilter) {
 			continue
 		}
-		byCommodity[e.Commodity] = append(byCommodity[e.Commodity], e)
+		grp := byCommodity[e.Commodity]
+		if grp == nil {
+			grp = &commSide{}
+			byCommodity[e.Commodity] = grp
+		}
+		if e.PriceBuy > 0 {
+			grp.buys = append(grp.buys, e)
+		}
+		if e.PriceSell > 0 {
+			grp.sells = append(grp.sells, e)
+		}
 	}
 
 	routes := make([]TradeRoute, 0, 64)
-	for _, list := range byCommodity {
-		for _, buy := range list {
-			if buy.PriceBuy <= 0 {
+	for _, grp := range byCommodity {
+		if len(grp.buys) == 0 || len(grp.sells) == 0 {
+			continue
+		}
+		for _, buy := range grp.buys {
+			maxAffordable := int(math.Floor(float64(q.Budget) / buy.PriceBuy))
+			buyCap := q.SCU
+			if maxAffordable < buyCap {
+				buyCap = maxAffordable
+			}
+			if buy.SCUBuy > 0 && int(buy.SCUBuy) < buyCap {
+				buyCap = int(buy.SCUBuy)
+			}
+			if buyCap <= 0 {
 				continue
 			}
-			for _, sell := range list {
+			for _, sell := range grp.sells {
 				if sell.PriceSell <= buy.PriceBuy || sell.Terminal == buy.Terminal {
 					continue
 				}
-				profitPerSCU := sell.PriceSell - buy.PriceBuy
-				maxAffordable := int(math.Floor(float64(q.Budget) / buy.PriceBuy))
-				units := q.SCU
-				if maxAffordable < units {
-					units = maxAffordable
-				}
-				if buy.SCUBuy > 0 && int(buy.SCUBuy) < units {
-					units = int(buy.SCUBuy)
+				units := buyCap
+				if sell.SCUSell > 0 && int(sell.SCUSell) < units {
+					units = int(sell.SCUSell)
 				}
 				if units <= 0 {
 					continue
 				}
+				profitPerSCU := sell.PriceSell - buy.PriceBuy
 
 				invest := int64(math.Round(float64(units) * buy.PriceBuy))
 				rev := int64(math.Round(float64(units) * sell.PriceSell))

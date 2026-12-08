@@ -234,6 +234,8 @@ def _draw_cockpit_frame(
 
 def _tone_color(theme: dict[str, str], tone: str) -> tuple[int, int, int]:
     t = (tone or "primary").lower()
+    if t == "secondary":
+        return hex_to_rgb(theme.get("secondary", "#4b8cf5"))
     if t == "warn":
         return hex_to_rgb(theme.get("warn", "#ebb038"))
     if t == "danger":
@@ -401,7 +403,14 @@ def render_telemetry_tile(
     if tile_id == "tile.shields":
         return _render_shields_tile(tile, theme, accent, text_main, text_muted, bg_void)
     if tile_id == "tile.fuel":
-        return _render_dual_bar_tile("FUEL", "H2", tile.get("pct"), "QT", tile.get("pct2"), theme, accent, text_main, text_muted, bg_void)
+        h2_off = "OFF" in str(tile.get("value") or "")
+        qt_na = "N/A" in str(tile.get("sub") or "")
+        return _render_dual_bar_tile(
+            "FUEL", "H2", tile.get("pct"), "QT", tile.get("pct2"),
+            theme, accent, text_main, text_muted, bg_void,
+            fallback1="OFF" if h2_off else "--%",
+            fallback2="N/A" if qt_na else "--%",
+        )
     if tile_id == "tile.vitals":
         extra = str(tile.get("extra") or "")
         return _render_vitals_tile(tile, extra, theme, accent, text_main, text_muted, bg_void)
@@ -496,11 +505,11 @@ def _render_speed_tile(
     bg_void: tuple[int, int, int],
 ) -> Image.Image:
     mode = str(tile.get("extra") or "SCM")
-    img, draw = _draw_cockpit_frame(theme, accent, active=True, danger_wash=(mode == "NAV"))
+    img, draw = _draw_cockpit_frame(theme, accent, active=True, danger_wash=False)
 
     draw.text((18, 24), "SPD", font=get_font(14, bold=True), fill=text_muted, anchor="lm")
     # Mode badge top right
-    badge_col = _tone_color(theme, "danger" if mode == "NAV" else "primary")
+    badge_col = _tone_color(theme, "secondary" if mode == "NAV" else ("warn" if mode == "STLTH" else "primary"))
     draw.rounded_rectangle((74, 15, SIZE - 17, 34), radius=6, fill=badge_col)
     _draw_centered(draw, mode, 100, 24, get_font(13, bold=True), (12, 14, 18))
 
@@ -527,6 +536,8 @@ def _render_dual_bar_tile(
     text_main: tuple[int, int, int],
     text_muted: tuple[int, int, int],
     bg_void: tuple[int, int, int],
+    fallback1: str = "--%",
+    fallback2: str = "--%",
 ) -> Image.Image:
     img, draw = _draw_cockpit_frame(theme, accent, active=True)
     _draw_centered(draw, title, SIZE // 2, 24, get_font(15, bold=True), text_muted)
@@ -538,8 +549,8 @@ def _render_dual_bar_tile(
     elif isinstance(pct2, (int, float)) and pct2 < 30:
         c2 = _tone_color(theme, "warn")
 
-    p1_txt = f"{int(pct1)}%" if isinstance(pct1, (int, float)) else "--%"
-    p2_txt = f"{int(pct2)}%" if isinstance(pct2, (int, float)) else "--%"
+    p1_txt = f"{int(pct1)}%" if isinstance(pct1, (int, float)) else fallback1
+    p2_txt = f"{int(pct2)}%" if isinstance(pct2, (int, float)) else fallback2
 
     draw.text((18, 46), lbl1, font=get_font(15, bold=True), fill=text_muted, anchor="lm")
     draw.text((SIZE - 18, 46), p1_txt, font=get_font(17, bold=True), fill=text_main, anchor="rm")

@@ -136,8 +136,8 @@ var defaultDeckButtons = []deckButtonSpec{
 	{ID: "ship.doors", Title: "DOORS", Category: "flight", Tone: "primary"},
 	{ID: "ship.door_locks", Title: "LOCKS", Category: "flight", Tone: "primary"},
 	{ID: "ship.cruise", Title: "CRUISE", Category: "flight", Tone: "primary"},
-	{ID: "ship.quantum", Title: "QUANTUM", Category: "flight", Tone: "warn"},
-	{ID: "ship.master_mode", Title: "SCM / NAV", Category: "flight", Tone: "danger"},
+	{ID: "ship.quantum", Title: "QUANTUM", Category: "flight", Tone: "secondary"},
+	{ID: "ship.master_mode", Title: "SCM MODE", Category: "flight", Tone: "primary"},
 	{ID: "ship.ping", Title: "PING", Category: "flight", Tone: "primary"},
 	{ID: "ship.decoy", Title: "DECOY", Category: "weapons", Tone: "warn"},
 	{ID: "ship.noise", Title: "NOISE", Category: "weapons", Tone: "primary"},
@@ -153,10 +153,16 @@ var defaultDeckButtons = []deckButtonSpec{
 // DeckStateTracker parses live telemetry frames into a normalized DeckStateSnapshot
 // and deduplicates updates so Stream Deck clients only redraw when visible state changes.
 type DeckStateTracker struct {
-	mu       sync.RWMutex
-	keymap   KeyMap
-	snap     DeckStateSnapshot
-	lastJSON []byte
+	mu             sync.RWMutex
+	keymap         KeyMap
+	snap           DeckStateSnapshot
+	lastJSON       []byte
+	dirty          bool
+	lastShipKey    string
+	lastH2Pct      *int
+	lastQTPct      *int
+	lastGMax       float64
+	lastMasterMode string
 }
 
 func NewDeckStateTracker(inputBackend string, km KeyMap) *DeckStateTracker {
@@ -235,18 +241,30 @@ func (d *DeckStateTracker) UpdateMeta(meta MetaStatus) ([]byte, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.snap.Connected = meta.Connected
-	d.snap.Mode = meta.Mode
-	d.snap.InputBackend = meta.InputBackend
-	d.snap.NativeActions50 = meta.NativeActions50
+	if d.snap.Connected != meta.Connected {
+		d.snap.Connected = meta.Connected
+		d.dirty = true
+	}
+	if d.snap.Mode != meta.Mode {
+		d.snap.Mode = meta.Mode
+		d.dirty = true
+	}
+	if d.snap.InputBackend != meta.InputBackend {
+		d.snap.InputBackend = meta.InputBackend
+		d.dirty = true
+	}
+	if d.snap.NativeActions50 != meta.NativeActions50 {
+		d.snap.NativeActions50 = meta.NativeActions50
+		d.dirty = true
+	}
 	if !meta.Connected && meta.Mode != "mock" {
-		d.snap.Tiles["tile.annunciator"] = DeckTileState{
+		d.setTileLocked("tile.annunciator", DeckTileState{
 			ID:    "tile.annunciator",
 			Title: "STATUS",
 			Value: "OFFLINE",
 			Sub:   "WAIT SC",
 			Tone:  "muted",
-		}
+		})
 	}
 	return d.commitLocked()
 }
@@ -257,6 +275,7 @@ func (d *DeckStateTracker) UpdateNativeActions(actions []TriggerableActionInfo) 
 	defer d.mu.Unlock()
 
 	d.snap.NativeActions = append([]TriggerableActionInfo(nil), actions...)
+	d.dirty = true
 	return d.commitLocked()
 }
 
@@ -266,18 +285,30 @@ func (d *DeckStateTracker) UpdateTelemetry(raw []byte) ([]byte, bool) {
 	if err := json.Unmarshal(raw, &frame); err != nil {
 		return nil, false
 	}
+	return d.UpdateTelemetryMap(frame)
+}
+
+// UpdateTelemetryMap merges an already-decoded telemetry frame map without re-unmarshaling JSON.
+func (d *DeckStateTracker) UpdateTelemetryMap(frame map[string]any) ([]byte, bool) {
+	if frame == nil {
+		return nil, false
+	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	hasVeh := false
 	if vehObj, ok := frame["vehicle"].(map[string]any); ok {
+		if _, hasState := vehObj["state"].(map[string]any); hasState {
+			hasVeh = true
+		}
 		d.applyVehicleLocked(vehObj)
 	}
 	if wepObj, ok := frame["weapons"].(map[string]any); ok {
 		d.applyWeaponsLocked(wepObj)
 	}
 	if actorObj, ok := frame["actor"].(map[string]any); ok {
-		d.applyActorLocked(actorObj)
+		d.applyActorLocked(actorObj, hasVeh)
 	}
 
 	return d.commitLocked()
@@ -313,14 +344,14 @@ func (d *DeckStateTracker) UpdateOps(ops OpsSnapshot) ([]byte, bool) {
 	if ops.CurrentUEC > 0 {
 		auecSub = formatCompactUEC(ops.UECPerHour) + "/hr · " + formatCompactUEC(ops.CurrentUEC)
 	}
-	d.snap.Tiles["tile.auec"] = DeckTileState{
+	d.setTileLocked("tile.auec", DeckTileState{
 		ID:    "tile.auec",
 		Title: "aUEC",
 		Value: auecVal,
 		Sub:   auecSub,
 		Tone:  auecTone,
 		Extra: ops.Location,
-	}
+	})
 
 	// Combat K/D tile
 	combatTone := "ok"
@@ -336,13 +367,13 @@ func (d *DeckStateTracker) UpdateOps(ops OpsSnapshot) ([]byte, bool) {
 			combatSub = combatSub[:18]
 		}
 	}
-	d.snap.Tiles["tile.combat"] = DeckTileState{
+	d.setTileLocked("tile.combat", DeckTileState{
 		ID:    "tile.combat",
 		Title: "COMBAT",
 		Value: fmt.Sprintf("%dK / %dD", ops.Kills, ops.Deaths),
 		Sub:   combatSub,
 		Tone:  combatTone,
-	}
+	})
 
 	// Refinery timer tile
 	refTile := DeckTileState{
@@ -380,12 +411,16 @@ func (d *DeckStateTracker) UpdateOps(ops OpsSnapshot) ([]byte, bool) {
 			Pct:   &pct,
 		}
 	}
-	d.snap.Tiles["tile.refinery"] = refTile
+	d.setTileLocked("tile.refinery", refTile)
 
 	return d.commitLocked()
 }
 
 func (d *DeckStateTracker) commitLocked() ([]byte, bool) {
+	if !d.dirty {
+		return nil, false
+	}
+	d.dirty = false
 	b, err := json.Marshal(d.snap)
 	if err != nil {
 		return nil, false
@@ -397,52 +432,145 @@ func (d *DeckStateTracker) commitLocked() ([]byte, bool) {
 	return append([]byte(nil), b...), true
 }
 
+func intPtrEqual(a, b *int) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func intSliceEqual(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func tileEqual(a, b DeckTileState) bool {
+	return a.ID == b.ID &&
+		a.Title == b.Title &&
+		a.Value == b.Value &&
+		a.Sub == b.Sub &&
+		a.Tone == b.Tone &&
+		a.Flashing == b.Flashing &&
+		a.Extra == b.Extra &&
+		intPtrEqual(a.Pct, b.Pct) &&
+		intPtrEqual(a.Pct2, b.Pct2) &&
+		intSliceEqual(a.Faces, b.Faces)
+}
+
+func (d *DeckStateTracker) setTileLocked(id string, next DeckTileState) {
+	if prev, ok := d.snap.Tiles[id]; ok && tileEqual(prev, next) {
+		return
+	}
+	d.snap.Tiles[id] = next
+	d.dirty = true
+}
+
 func (d *DeckStateTracker) setButtonLocked(id, title, sub string, active, standby, transitioning bool) {
 	btn, ok := d.snap.Buttons[id]
 	if !ok {
 		return
 	}
+	next := btn
 	if title != "" {
-		btn.Title = title
+		next.Title = title
 	}
-	btn.Sub = sub
-	btn.Active = active
-	btn.Standby = standby
-	btn.Transitioning = transitioning
+	next.Sub = sub
+	next.Active = active
+	next.Standby = standby
+	next.Transitioning = transitioning
+	if next == btn {
+		return
+	}
+	d.snap.Buttons[id] = next
+	d.dirty = true
+}
+
+func (d *DeckStateTracker) setButtonToneLocked(id, tone string) {
+	btn, ok := d.snap.Buttons[id]
+	if !ok || btn.Tone == tone {
+		return
+	}
+	btn.Tone = tone
 	d.snap.Buttons[id] = btn
+	d.dirty = true
+}
+
+func (d *DeckStateTracker) setVehicleMetaLocked(hasVeh bool, shipName, shipClass string) {
+	if d.snap.HasVehicle != hasVeh {
+		d.snap.HasVehicle = hasVeh
+		d.dirty = true
+	}
+	if d.snap.ShipName != shipName {
+		d.snap.ShipName = shipName
+		d.dirty = true
+	}
+	if d.snap.ShipClass != shipClass {
+		d.snap.ShipClass = shipClass
+		d.dirty = true
+	}
 }
 
 func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	vs, ok := vehFrame["state"].(map[string]any)
 	if !ok || vs == nil {
-		d.snap.HasVehicle = false
-		d.snap.ShipName = "NO VESSEL"
-		d.snap.ShipClass = "ON FOOT / EVA"
+		d.setVehicleMetaLocked(false, "NO VESSEL", "ON FOOT / EVA")
 		return
 	}
 
-	d.snap.HasVehicle = true
 	rawName := strings.TrimSpace(asString(vs["name"]))
 	mfg := strings.TrimSpace(asString(vs["manufacturer"]))
 	cls := strings.TrimSpace(asString(vs["className"]))
+	shipKey := rawName
+	if shipKey == "" {
+		shipKey = cls
+	}
+	if shipKey != d.lastShipKey {
+		d.lastShipKey = shipKey
+		d.lastH2Pct = nil
+		d.lastQTPct = nil
+		d.lastGMax = 0
+		d.lastMasterMode = "SCM"
+	}
+	if d.lastMasterMode == "" {
+		d.lastMasterMode = "SCM"
+	}
 	shipName := formatShipDisplayName(cls, rawName)
-	d.snap.ShipName = shipName
+
+	if themeID := DetectManufacturerTheme(mfg, rawName+" "+cls); themeID != "" {
+		if theme, ok := ManufacturerThemes[themeID]; ok && d.snap.ThemeID != themeID {
+			d.snap.ThemeID = themeID
+			d.snap.Theme = theme
+			d.dirty = true
+		}
+	}
 
 	vtype := cleanEnumValue(asString(vs["type"]), "VEHICLE_TYPE_")
+	isSurfaceVeh := vtype == "GROUND" || vtype == "GRAVLEV" || vtype == "BOAT"
+	mfgLabel := mfg
+	if mfgLabel == "" && d.snap.Theme.Label != "" {
+		mfgLabel = d.snap.Theme.Label
+	}
+	clsDisplay := cls
+	if strings.Contains(clsDisplay, "_") {
+		clsDisplay = ""
+	}
 	var classParts []string
-	for _, p := range []string{mfg, cls, vtype} {
+	for _, p := range []string{mfgLabel, clsDisplay, vtype} {
 		if p != "" && p != "--" && p != "UNSPECIFIED" {
 			classParts = append(classParts, p)
 		}
 	}
-	d.snap.ShipClass = strings.Join(classParts, " • ")
-
-	if themeID := DetectManufacturerTheme(mfg, rawName+" "+cls); themeID != "" {
-		if theme, ok := ManufacturerThemes[themeID]; ok {
-			d.snap.ThemeID = themeID
-			d.snap.Theme = theme
-		}
-	}
+	d.setVehicleMetaLocked(true, shipName, strings.Join(classParts, " • "))
 
 	pwr := asMap(vs["power"])
 	fl := asMap(vs["flight"])
@@ -452,6 +580,29 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	shld := asMap(vs["shields"])
 	mm := asMap(vs["masterMode"])
 	doors := asMap(vs["doors"])
+	isSC410 := shld == nil && mm == nil
+	isLanded := asBool(fst["isLanded"])
+
+	// Annunciators (parsed first so SC 4.10 fallbacks can reference shld/hit/qdrv)
+	annRaw := asMap(vs["annunciators"])
+	annKeys := []string{"pwr", "wpn", "thr", "shld", "cool", "qdrv", "radr", "prox", "hit", "misl"}
+	highestSev := 0 // 0=off, 1=nominal, 2=minor, 3=minor_flash, 4=major, 5=major_flash
+	highestKey := ""
+	highestState := "off"
+
+	for _, k := range annKeys {
+		st := normalizeAnnunciator(asString(annRaw[k]))
+		if d.snap.Annunciators[k] != st {
+			d.snap.Annunciators[k] = st
+			d.dirty = true
+		}
+		sev := annunciatorSeverity(st)
+		if sev > highestSev {
+			highestSev = sev
+			highestKey = strings.ToUpper(k)
+			highestState = st
+		}
+	}
 
 	// Power buttons
 	pwrOn := asBool(pwr["powerplants"])
@@ -484,12 +635,17 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	lightsOn := asBool(vs["lightsEnabled"])
 	d.setButtonLocked("ship.lights", "LIGHTS", ternary(lightsOn, "ON", "OFF"), lightsOn, false, false)
 
-	openState := asString(doors["openState"])
-	lockState := asString(doors["lockState"])
-	doorOpen := strings.Contains(openState, "OPENED")
-	doorLocked := strings.Contains(lockState, "LOCKED") && !strings.Contains(lockState, "UNLOCKED")
-	d.setButtonLocked("ship.doors", "DOORS", ternary(doorOpen, "OPEN", "CLOSED"), doorOpen, false, false)
-	d.setButtonLocked("ship.door_locks", "LOCKS", ternary(doorLocked, "LOCKED", "UNLOCKED"), doorLocked, false, false)
+	if doors == nil {
+		d.setButtonLocked("ship.doors", "DOORS", "N/A", false, false, false)
+		d.setButtonLocked("ship.door_locks", "LOCKS", "N/A", false, false, false)
+	} else {
+		openState := asString(doors["openState"])
+		lockState := asString(doors["lockState"])
+		doorOpen := strings.Contains(openState, "OPENED")
+		doorLocked := strings.Contains(lockState, "LOCKED") && !strings.Contains(lockState, "UNLOCKED")
+		d.setButtonLocked("ship.doors", "DOORS", ternary(doorOpen, "OPEN", "CLOSED"), doorOpen, false, false)
+		d.setButtonLocked("ship.door_locks", "LOCKS", ternary(doorLocked, "LOCKED", "UNLOCKED"), doorLocked, false, false)
+	}
 
 	// IFCS & Flight settings
 	applyAvail := func(id, title, onLabel, offLabel string, raw any) {
@@ -507,8 +663,8 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 		d.setButtonLocked(id, title, sub, active, standby, false)
 	}
 	coupledMap := asMap(fset["ifcsCoupled"])
-	coupledOn := asBool(coupledMap["active"]) || asBool(coupledMap["enabled"])
-	d.setButtonLocked("ship.coupled", "COUPLED", ternary(coupledOn, "COUPLED", "DECOUP"), coupledOn, false, false)
+	coupledActive := asBool(coupledMap["active"])
+	d.setButtonLocked("ship.coupled", "COUPLED", ternary(coupledActive, "COUPLED", "DECOUP"), coupledActive, false, false)
 
 	applyAvail("ship.cruise", "CRUISE", "ACTIVE", "OFF", fset["ifcsCruiseMode"])
 	applyAvail("ship.esp", "ESP", "ACTIVE", "OFF", fset["ifcsEsp"])
@@ -518,35 +674,67 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	lightAmp := asBool(fset["flightLightAmplification"])
 	d.setButtonLocked("ship.light_amp", "LIGHT AMP", ternary(lightAmp, "ON", "OFF"), lightAmp, false, false)
 
-	// Master Mode & Quantum
-	modeName := cleanEnumValue(asString(mm["mode"]), "VEHICLE_MASTER_MODE_")
-	isNav := strings.Contains(modeName, "NAV")
-	shortMode := "SCM"
-	if isNav {
-		shortMode = "NAV"
-	} else if strings.Contains(modeName, "STEALTH") {
-		shortMode = "STLTH"
-	}
-	qtSpooled := asBool(mm["spooled"])
-	d.setButtonLocked("ship.quantum", "QUANTUM", ternary(qtSpooled, "SPOOLED", "IDLE"), qtSpooled, false, false)
-	d.setButtonLocked("ship.master_mode", ternary(isNav, "NAV MODE", "SCM MODE"), shortMode, isNav, false, false)
-
-	// Annunciators
-	annRaw := asMap(vs["annunciators"])
-	annKeys := []string{"pwr", "wpn", "thr", "shld", "cool", "qdrv", "radr", "prox", "hit", "misl"}
-	highestSev := 0 // 0=off, 1=nominal, 2=minor, 3=minor_flash, 4=major, 5=major_flash
-	highestKey := ""
-	highestState := "off"
-
-	for _, k := range annKeys {
-		st := normalizeAnnunciator(asString(annRaw[k]))
-		d.snap.Annunciators[k] = st
-		sev := annunciatorSeverity(st)
-		if sev > highestSev {
-			highestSev = sev
-			highestKey = strings.ToUpper(k)
-			highestState = st
+	// Master Mode & Quantum (ground/gravlev/boat vehicles have no QT/Master Mode; spaceships infer NAV/SCM on SC 4.10)
+	qdrvAnn := d.snap.Annunciators["qdrv"]
+	shldAnn := d.snap.Annunciators["shld"]
+	var shortMode string
+	var isNav bool
+	if isSurfaceVeh {
+		shortMode = vtype
+		d.setButtonToneLocked("ship.quantum", "secondary")
+		d.setButtonLocked("ship.quantum", "QUANTUM", "N/A", false, false, false)
+		d.setButtonLocked("ship.master_mode", vtype, "N/A", false, false, false)
+	} else {
+		modeName := cleanEnumValue(asString(mm["mode"]), "VEHICLE_MASTER_MODE_")
+		if mm != nil && modeName != "--" && modeName != "UNSPECIFIED" {
+			if strings.Contains(modeName, "NAV") {
+				d.lastMasterMode = "NAV"
+			} else if strings.Contains(modeName, "STEALTH") {
+				d.lastMasterMode = "STLTH"
+			} else {
+				d.lastMasterMode = "SCM"
+			}
+		} else if pwrOn {
+			// In SC 4.10 Master Modes, QTM annunciator lights up while shields drop in NAV mode.
+			if qdrvAnn != "off" && (!shldOn || shldAnn == "off") {
+				d.lastMasterMode = "NAV"
+			} else {
+				d.lastMasterMode = "SCM"
+			}
 		}
+		shortMode = d.lastMasterMode
+		isNav = shortMode == "NAV"
+		isScmActive := pwrOn && shortMode == "SCM"
+
+		qtFlashing := qdrvAnn == "minor_flashing" || qdrvAnn == "major_flashing"
+		qtSpooled := qtFlashing
+		if mm != nil {
+			qtSpooled = asBool(mm["spooled"])
+		}
+		qtOnline := pwrOn && (qtSpooled || qdrvAnn == "nominal" || (mm != nil && isNav))
+
+		// 3-state Quantum button: OFF (dark), READY (secondary cyan/blue), SPOOLED (warn amber pulsing)
+		d.setButtonToneLocked("ship.quantum", ternary(qtSpooled, "warn", "secondary"))
+		if qtSpooled {
+			d.setButtonLocked("ship.quantum", "QUANTUM", "SPOOLED", true, false, true)
+		} else if qtOnline {
+			d.setButtonLocked("ship.quantum", "QUANTUM", "READY", true, false, false)
+		} else {
+			d.setButtonLocked("ship.quantum", "QUANTUM", "OFF", false, false, false)
+		}
+
+		// Master Mode button: lit in SCM when active, dark in NAV or power-off while keeping last set mode
+		masterSub := "OFF"
+		if pwrOn {
+			if isScmActive {
+				masterSub = "ACTIVE"
+			} else if isNav {
+				masterSub = "NO SHLD"
+			} else {
+				masterSub = "ACTIVE"
+			}
+		}
+		d.setButtonLocked("ship.master_mode", shortMode+" MODE", masterSub, isScmActive, false, false)
 	}
 
 	// Flash ping button when radar annunciator is flashing
@@ -579,9 +767,9 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 		annTile.Sub = "POWER OFF"
 		annTile.Tone = "muted"
 	}
-	d.snap.Tiles["tile.annunciator"] = annTile
+	d.setTileLocked("tile.annunciator", annTile)
 
-	// Shields tile (live percentage when provided; SC 4.10 fallback via power + annunciators.shld)
+	// Shields tile (supports 1-face bubble, 2-face fore/aft, and 4-face quadrant shields; SC 4.10 fallback via power + annunciators.shld)
 	if shldPct, ok := toPctInt(shld["level"]); ok {
 		tone := "primary"
 		if shldPct < 25 {
@@ -589,21 +777,9 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 		} else if shldPct < 55 {
 			tone = "warn"
 		}
-		var faces []int
-		if rawFaces, ok := shld["faces"].([]any); ok && len(rawFaces) >= 4 {
-			faces = make([]int, 4)
-			for i := 0; i < 4; i++ {
-				if fp, ok := toPctInt(rawFaces[i]); ok {
-					faces[i] = fp
-				} else {
-					faces[i] = shldPct
-				}
-			}
-		} else {
-			faces = []int{shldPct, shldPct, shldPct, shldPct}
-		}
+		faces := resolveShieldFaces(shld["faces"], shldPct)
 		p := shldPct
-		d.snap.Tiles["tile.shields"] = DeckTileState{
+		d.setTileLocked("tile.shields", DeckTileState{
 			ID:    "tile.shields",
 			Title: "SHIELDS",
 			Value: fmt.Sprintf("%d%%", shldPct),
@@ -611,45 +787,44 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			Tone:  tone,
 			Pct:   &p,
 			Faces: faces,
-		}
+		})
 	} else {
-		shldAnn := d.snap.Annunciators["shld"]
 		if !shldOn || shldAnn == "off" {
 			p := 0
-			d.snap.Tiles["tile.shields"] = DeckTileState{
+			d.setTileLocked("tile.shields", DeckTileState{
 				ID: "tile.shields", Title: "SHIELDS", Value: "OFF", Sub: "STANDBY", Tone: "muted", Pct: &p, Faces: []int{0, 0, 0, 0},
-			}
+			})
 		} else if strings.HasPrefix(shldAnn, "major") {
 			p := 15
-			d.snap.Tiles["tile.shields"] = DeckTileState{
+			d.setTileLocked("tile.shields", DeckTileState{
 				ID: "tile.shields", Title: "SHIELDS", Value: "LOW", Sub: "CRITICAL", Tone: "danger", Pct: &p, Faces: []int{15, 15, 15, 15},
-			}
+			})
 		} else if strings.HasPrefix(shldAnn, "minor") {
 			p := 50
-			d.snap.Tiles["tile.shields"] = DeckTileState{
+			d.setTileLocked("tile.shields", DeckTileState{
 				ID: "tile.shields", Title: "SHIELDS", Value: "WARN", Sub: "DEGRADED", Tone: "warn", Pct: &p, Faces: []int{50, 50, 50, 50},
-			}
+			})
 		} else {
 			p := 100
-			d.snap.Tiles["tile.shields"] = DeckTileState{
+			d.setTileLocked("tile.shields", DeckTileState{
 				ID: "tile.shields", Title: "SHIELDS", Value: "ON", Sub: "NOMINAL", Tone: "primary", Pct: &p, Faces: []int{100, 100, 100, 100},
-			}
+			})
 		}
 	}
 
-	// Hull tile (SC 4.10 sends health=0 on some intact landed ships; cross-check with power + hit annunciator)
+	// Hull tile (SC 4.10 omits 5.0 health field so proto3 marshals 0; cross-check with hit annunciator)
 	if hullPct, ok := toPctInt(vs["health"]); ok {
 		hitAnn := d.snap.Annunciators["hit"]
-		if hullPct == 0 && pwrOn && (hitAnn == "nominal" || hitAnn == "off") {
+		if hullPct == 0 && (isSC410 || pwrOn) && (hitAnn == "nominal" || hitAnn == "off") {
 			p := 100
-			d.snap.Tiles["tile.hull"] = DeckTileState{
+			d.setTileLocked("tile.hull", DeckTileState{
 				ID:    "tile.hull",
 				Title: "HULL",
 				Value: "OK",
-				Sub:   ternary(asBool(fst["isLanded"]), "LANDED", "NOMINAL"),
+				Sub:   ternary(isLanded || isSurfaceVeh, ternary(isSurfaceVeh, vtype, "LANDED"), "NOMINAL"),
 				Tone:  "ok",
 				Pct:   &p,
-			}
+			})
 		} else {
 			tone := "ok"
 			if hullPct < 35 {
@@ -658,19 +833,19 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 				tone = "warn"
 			}
 			p := hullPct
-			d.snap.Tiles["tile.hull"] = DeckTileState{
+			d.setTileLocked("tile.hull", DeckTileState{
 				ID:    "tile.hull",
 				Title: "HULL",
 				Value: fmt.Sprintf("%d%%", hullPct),
-				Sub:   ternary(asBool(fst["isLanded"]), "LANDED", "FLIGHT"),
+				Sub:   ternary(isSurfaceVeh, vtype, ternary(isLanded, "LANDED", "FLIGHT")),
 				Tone:  tone,
 				Pct:   &p,
-			}
+			})
 		}
 	}
 
 	// Speed / Master Mode / Boost tile
-	if spd, ok := asFloat(fin["speed"]); ok {
+	if spd, ok := asFloat(fin["speed"]); ok && math.Abs(spd) < 1e30 {
 		spdInt := int(math.Round(spd))
 		boost := asMap(fin["boost"])
 		boostSub := fmt.Sprintf("%s • m/s", shortMode)
@@ -680,12 +855,12 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			boostSub = fmt.Sprintf("%s • BST %d%%", shortMode, bp)
 		}
 		tone := "primary"
-		if isNav {
-			tone = "danger"
-		} else if asBool(boost["engaged"]) {
+		if asBool(boost["engaged"]) {
 			tone = "warn"
+		} else if isNav {
+			tone = "secondary"
 		}
-		d.snap.Tiles["tile.speed"] = DeckTileState{
+		d.setTileLocked("tile.speed", DeckTileState{
 			ID:    "tile.speed",
 			Title: "SPEED",
 			Value: fmt.Sprintf("%d", spdInt),
@@ -693,45 +868,92 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			Tone:  tone,
 			Pct:   boostPctPtr,
 			Extra: shortMode,
-		}
+		})
 	}
 
 	// Altitude tile
 	if alt, ok := asFloat(fin["altitude"]); ok {
+		if (isLanded || isSurfaceVeh) && alt < 0 && alt > -10 {
+			alt = 0
+		}
 		altStr := formatAltitude(alt)
 		aglStr := "SPACE"
 		tone := "primary"
 		if agl, ok := asFloat(fin["radarAltitude"]); ok && math.Abs(agl) < 1e30 {
-			aglStr = "AGL " + formatAltitude(agl)
-			if agl < 150 {
-				tone = "warn"
-			}
-			if agl < 50 {
-				tone = "danger"
+			if isSurfaceVeh {
+				if agl < 0 && agl > -10 {
+					agl = 0
+				}
+				aglStr = vtype
+				tone = "ok"
+			} else if isLanded {
+				if agl < 0 && agl > -10 {
+					agl = 0
+				}
+				aglStr = "LANDED"
+				tone = "ok"
+			} else if agl >= 0 {
+				aglStr = "AGL " + formatAltitude(agl)
+				if agl < 150 {
+					tone = "warn"
+				}
+				if agl < 50 {
+					tone = "danger"
+				}
 			}
 		}
-		d.snap.Tiles["tile.altitude"] = DeckTileState{
+		d.setTileLocked("tile.altitude", DeckTileState{
 			ID:    "tile.altitude",
 			Title: "ALTITUDE",
 			Value: altStr,
 			Sub:   aglStr,
 			Tone:  tone,
+		})
+	}
+
+	// Fuel tile (Hydrogen + Quantum; CIG zeros hydrogenFuel when engines=false, and SC 4.10 sends quantumFuel=0 while qdrv=nominal)
+	h2Pct, h2Ok := toPctInt(fin["hydrogenFuel"])
+	qtPct, qtOk := toPctInt(fin["quantumFuel"])
+	if h2Ok && h2Pct > 0 {
+		v := h2Pct
+		d.lastH2Pct = &v
+	}
+	if qtOk && qtPct > 0 {
+		v := qtPct
+		d.lastQTPct = &v
+	}
+
+	h2EngOff := h2Ok && h2Pct == 0 && !engOn
+	if h2EngOff {
+		if d.lastH2Pct != nil {
+			h2Pct = *d.lastH2Pct
+		} else {
+			h2Ok = false
 		}
 	}
 
-	// Fuel tile (Hydrogen + Quantum)
-	h2Pct, h2Ok := toPctInt(fin["hydrogenFuel"])
-	qtPct, qtOk := toPctInt(fin["quantumFuel"])
-	if h2Ok || qtOk {
+	qtUnavailable := isSurfaceVeh || (qtOk && qtPct == 0 && (isSC410 || qdrvAnn == "nominal" || !engOn || !pwrOn) && !strings.HasPrefix(qdrvAnn, "major") && !strings.HasPrefix(qdrvAnn, "minor"))
+	if qtUnavailable {
+		if !isSurfaceVeh && d.lastQTPct != nil {
+			qtPct = *d.lastQTPct
+			qtUnavailable = false
+		} else {
+			qtOk = false
+		}
+	}
+
+	if h2Ok || qtOk || h2EngOff || qtUnavailable {
 		tone := "primary"
 		minFuel := 100
-		if h2Ok && h2Pct < minFuel {
+		if h2Ok && !h2EngOff && h2Pct < minFuel {
 			minFuel = h2Pct
 		}
 		if qtOk && qtPct < minFuel {
 			minFuel = qtPct
 		}
-		if minFuel < 15 {
+		if !h2Ok && !qtOk {
+			tone = "muted"
+		} else if minFuel < 15 {
 			tone = "danger"
 		} else if minFuel < 30 {
 			tone = "warn"
@@ -742,13 +964,17 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			v := h2Pct
 			p1 = &v
 			h2Str = fmt.Sprintf("%d%%", h2Pct)
+		} else if h2EngOff {
+			h2Str = "OFF"
 		}
 		if qtOk {
 			v := qtPct
 			p2 = &v
 			qtStr = fmt.Sprintf("%d%%", qtPct)
+		} else if qtUnavailable {
+			qtStr = "N/A"
 		}
-		d.snap.Tiles["tile.fuel"] = DeckTileState{
+		d.setTileLocked("tile.fuel", DeckTileState{
 			ID:    "tile.fuel",
 			Title: "FUEL",
 			Value: "H2 " + h2Str,
@@ -756,32 +982,36 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			Tone:  tone,
 			Pct:   p1,
 			Pct2:  p2,
-		}
+		})
 	}
 
 	// G-Force tile
 	if gm := asMap(fin["gMeter"]); gm != nil {
-		if gCur, ok := asFloat(gm["current"]); ok {
+		if gCur, ok := asFloat(gm["current"]); ok && math.Abs(gCur) < 1e30 {
 			gRound := math.Round(gCur*10) / 10
+			gAbs := math.Abs(gRound)
 			gMax := 8.0
-			if mx, ok := asFloat(gm["max"]); ok && mx > 0 {
+			if mx, ok := asFloat(gm["max"]); ok && mx > 0 && mx < 1e30 {
 				gMax = mx
+				d.lastGMax = mx
+			} else if d.lastGMax > 0 {
+				gMax = d.lastGMax
 			}
-			pct := clampInt(int(math.Round((gRound/gMax)*100)), 0, 100)
+			pct := clampInt(int(math.Round((gAbs/gMax)*100)), 0, 100)
 			tone := "primary"
-			if gRound >= 6.0 {
+			if gAbs >= 6.0 {
 				tone = "danger"
-			} else if gRound >= 4.0 {
+			} else if gAbs >= 4.0 {
 				tone = "warn"
 			}
-			d.snap.Tiles["tile.gforce"] = DeckTileState{
+			d.setTileLocked("tile.gforce", DeckTileState{
 				ID:    "tile.gforce",
 				Title: "G-FORCE",
 				Value: fmt.Sprintf("%.1f G", gRound),
 				Sub:   fmt.Sprintf("MAX %.0fG", gMax),
 				Tone:  tone,
 				Pct:   &pct,
-			}
+			})
 		}
 	}
 }
@@ -810,7 +1040,15 @@ func (d *DeckStateTracker) applyWeaponsLocked(wep map[string]any) {
 	}
 }
 
-func (d *DeckStateTracker) applyActorLocked(actor map[string]any) {
+func (d *DeckStateTracker) applyActorLocked(actor map[string]any, hasVehInFrame bool) {
+	if !hasVehInFrame {
+		if st := asMap(actor["state"]); st != nil {
+			loco := strings.ToUpper(asString(st["locomotion"]))
+			if strings.Contains(loco, "ON_FOOT") || strings.Contains(loco, "EVA") {
+				d.setVehicleMetaLocked(false, "NO VESSEL", "ON FOOT / EVA")
+			}
+		}
+	}
 	vitals := asMap(actor["vitals"])
 	env := asMap(actor["environment"])
 	if vitals == nil {
@@ -853,7 +1091,7 @@ func (d *DeckStateTracker) applyActorLocked(actor map[string]any) {
 		hrStr = fmt.Sprintf("%d", int(math.Round(hr)))
 	}
 
-	d.snap.Tiles["tile.vitals"] = DeckTileState{
+	d.setTileLocked("tile.vitals", DeckTileState{
 		ID:    "tile.vitals",
 		Title: "VITALS",
 		Value: "HP " + hpStr,
@@ -862,7 +1100,43 @@ func (d *DeckStateTracker) applyActorLocked(actor map[string]any) {
 		Pct:   hpPtr,
 		Pct2:  o2Ptr,
 		Extra: ternary(breathable, "ATMO OK", "VACUUM"),
+	})
+}
+
+// resolveShieldFaces normalizes Star Citizen 1-face (bubble), 2-face (fore/aft), and 4-face (F/S/A/P) shield arrays.
+func resolveShieldFaces(raw any, fallback int) []int {
+	rawFaces, ok := raw.([]any)
+	if !ok || len(rawFaces) == 0 {
+		return []int{fallback, fallback, fallback, fallback}
 	}
+	if len(rawFaces) >= 4 {
+		faces := make([]int, 4)
+		for i := 0; i < 4; i++ {
+			if fp, ok := toPctInt(rawFaces[i]); ok {
+				faces[i] = fp
+			} else {
+				faces[i] = fallback
+			}
+		}
+		return faces
+	}
+	if len(rawFaces) == 2 {
+		f0, ok0 := toPctInt(rawFaces[0])
+		if !ok0 {
+			f0 = fallback
+		}
+		f1, ok1 := toPctInt(rawFaces[1])
+		if !ok1 {
+			f1 = fallback
+		}
+		avg := (f0 + f1) / 2
+		return []int{f0, avg, f1, avg}
+	}
+	f0, ok0 := toPctInt(rawFaces[0])
+	if !ok0 {
+		f0 = fallback
+	}
+	return []int{f0, f0, f0, f0}
 }
 
 // DetectManufacturerTheme resolves a Star Citizen manufacturer or ship name to one of the 17 theme IDs.
@@ -939,6 +1213,9 @@ func formatShipDisplayName(className, rawName string) string {
 		"TMBL": "TUMBRIL",
 		"GRIN": "GREYCAT",
 		"GAMA": "GATAC",
+		"AOPO": "AOPOA",
+		"XIAN": "AOPOA",
+		"VNCL": "VANDUUL",
 	}
 	clean := make([]string, 0, len(parts))
 	for i, p := range parts {
@@ -1073,7 +1350,7 @@ func asFloat(v any) (float64, bool) {
 		return float64(n), true
 	case json.Number:
 		f, err := n.Float64()
-		if err != nil {
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return 0, false
 		}
 		return f, true
@@ -1084,10 +1361,10 @@ func asFloat(v any) (float64, bool) {
 
 func toPctInt(v any) (int, bool) {
 	f, ok := asFloat(v)
-	if !ok {
+	if !ok || f < 0 || math.Abs(f) > 1e30 {
 		return 0, false
 	}
-	if f <= 1.0001 {
+	if f <= 1.01 {
 		f *= 100.0
 	}
 	return clampInt(int(math.Round(f)), 0, 100), true
@@ -1099,6 +1376,9 @@ func gaugePctInt(v any) (int, bool) {
 		mx, okMax := asFloat(m["max"])
 		if okCur && okMax && mx > 0 {
 			return clampInt(int(math.Round((cur/mx)*100.0)), 0, 100), true
+		}
+		if okCur && okMax && cur == 0 && mx == 0 {
+			return 0, false
 		}
 		if okCur {
 			return toPctInt(cur)

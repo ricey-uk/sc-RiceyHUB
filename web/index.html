@@ -208,10 +208,13 @@
       return h > 0 ? `${h}h${String(m).padStart(2,'0')}m` : `${m}m${String(s).padStart(2,'0')}s`;
     }
 
-    function connectHubStreams() {
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let wsDeck = null;
+    let wsOps = null;
 
-      const wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
+    function connectDeckStream() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      if (wsDeck) { try { wsDeck.onclose = null; wsDeck.close(); } catch {} }
+      wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
       wsDeck.onmessage = (ev) => {
         try {
           const d = JSON.parse(ev.data);
@@ -219,9 +222,13 @@
           if (autoTheme && d.themeId && d.themeId !== currentThemeId) applyHubTheme(d.themeId);
         } catch {}
       };
-      wsDeck.onclose = () => setTimeout(connectHubStreams, 2500);
+      wsDeck.onclose = () => setTimeout(connectDeckStream, 2500);
+    }
 
-      const wsOps = new WebSocket(`${proto}//${location.host}/ws/ops`);
+    function connectOpsStream() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      if (wsOps) { try { wsOps.onclose = null; wsOps.close(); } catch {} }
+      wsOps = new WebSocket(`${proto}//${location.host}/ws/ops`);
       wsOps.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
@@ -253,6 +260,12 @@
           }
         } catch {}
       };
+      wsOps.onclose = () => setTimeout(connectOpsStream, 2500);
+    }
+
+    function connectHubStreams() {
+      connectDeckStream();
+      connectOpsStream();
     }
 
     (async () => {

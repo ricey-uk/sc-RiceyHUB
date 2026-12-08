@@ -58,7 +58,7 @@ type Hub struct {
 	deck           *DeckStateTracker
 	ops            *OpsManager
 	meta           MetaStatus
-	lastPayload    []byte
+	lastFrames     map[string]any
 	lastJoySnap    LiveMonitorSnapshot
 	recentEvents   []map[string]any
 	nativeActions  []TriggerableActionInfo
@@ -73,6 +73,7 @@ func NewHub(inputBackend string, km KeyMap) *Hub {
 		joyClients:     make(map[*wsClient]bool),
 		opsClients:     make(map[*wsClient]bool),
 		overlayClients: make(map[*wsClient]bool),
+		lastFrames:     make(map[string]any),
 		deck:           NewDeckStateTracker(inputBackend, km),
 		inputBackend:   inputBackend,
 		keymap:         km,
@@ -104,7 +105,10 @@ func (h *Hub) Add(c *wsClient) {
 	h.mu.Lock()
 	h.clients[c] = true
 	meta := h.meta
-	last := append([]byte(nil), h.lastPayload...)
+	var merged []byte
+	if len(h.lastFrames) > 0 {
+		merged, _ = json.Marshal(h.lastFrames)
+	}
 	events := append([]map[string]any(nil), h.recentEvents...)
 	actions := append([]TriggerableActionInfo(nil), h.nativeActions...)
 	km := h.keymap
@@ -121,8 +125,8 @@ func (h *Hub) Add(c *wsClient) {
 			_ = c.writeText(b)
 		}
 	}
-	if len(last) > 0 {
-		_ = c.writeText(last)
+	if len(merged) > 0 {
+		_ = c.writeText(merged)
 	}
 }
 
@@ -229,40 +233,84 @@ func (h *Hub) SetNativeActions(actions []TriggerableActionInfo) {
 	}
 }
 
-func parseFlexibleInt64(raw json.RawMessage) (int64, bool) {
-	s := strings.TrimSpace(string(raw))
-	if s == "" || s == "null" {
+func parseFlexibleInt64Any(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i, true
+		}
+		if f, err := n.Float64(); err == nil {
+			return int64(f), true
+		}
+		return 0, false
+	case string:
+		s := strings.TrimSpace(n)
+		if s == "" {
+			return 0, false
+		}
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return i, true
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return int64(f), true
+		}
+		return 0, false
+	default:
 		return 0, false
 	}
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		s = s[1 : len(s)-1]
-	}
-	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return i, true
-	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
-		return int64(f), true
-	}
-	return 0, false
 }
 
 func (h *Hub) BroadcastTelemetry(msg []byte) {
-	var probe struct {
-		Events *struct {
-			Events []map[string]any `json:"events"`
-		} `json:"events"`
-		Actor *struct {
-			State *struct {
-				UECBalance json.RawMessage `json:"uecBalance"`
-			} `json:"state"`
-		} `json:"actor"`
+	// Single JSON decode per telemetry frame: shared across merged cache, DeckStateTracker, and Ops/Events extraction.
+	var frame map[string]any
+	_ = json.Unmarshal(msg, &frame)
+
+	var evList []map[string]any
+	if evObj := asMap(frame["events"]); evObj != nil {
+		if arr, ok := evObj["events"].([]any); ok && len(arr) > 0 {
+			evList = make([]map[string]any, 0, len(arr))
+			for _, item := range arr {
+				if m := asMap(item); m != nil {
+					evList = append(evList, m)
+				}
+			}
+		}
 	}
-	_ = json.Unmarshal(msg, &probe)
+
+	var uec int64
+	hasUEC := false
+	var loco string
+	if actorObj := asMap(frame["actor"]); actorObj != nil {
+		if st := asMap(actorObj["state"]); st != nil {
+			loco = strings.ToUpper(asString(st["locomotion"]))
+			uec, hasUEC = parseFlexibleInt64Any(st["uecBalance"])
+		}
+	}
 
 	h.mu.Lock()
-	h.lastPayload = append(h.lastPayload[:0], msg...)
-	if probe.Events != nil && len(probe.Events.Events) > 0 {
-		h.recentEvents = append(h.recentEvents, probe.Events.Events...)
+	hasVehicleNow := false
+	for k, v := range frame {
+		if v == nil || k == "events" {
+			continue
+		}
+		if k == "vehicle" {
+			hasVehicleNow = true
+		}
+		h.lastFrames[k] = v
+	}
+	if !hasVehicleNow && (strings.Contains(loco, "ON_FOOT") || strings.Contains(loco, "EVA")) {
+		delete(h.lastFrames, "vehicle")
+		delete(h.lastFrames, "weapons")
+		delete(h.lastFrames, "turret")
+	}
+	if len(evList) > 0 {
+		h.recentEvents = append(h.recentEvents, evList...)
 		if len(h.recentEvents) > 15 {
 			h.recentEvents = h.recentEvents[len(h.recentEvents)-15:]
 		}
@@ -271,16 +319,11 @@ func (h *Hub) BroadcastTelemetry(msg []byte) {
 	h.mu.Unlock()
 	h.broadcast(msg)
 
-	if deckMsg, changed := h.deck.UpdateTelemetry(msg); changed {
+	if deckMsg, changed := h.deck.UpdateTelemetryMap(frame); changed {
 		h.broadcastDeck(deckMsg)
 	}
 
 	if ops != nil {
-		var uec int64
-		hasUEC := false
-		if probe.Actor != nil && probe.Actor.State != nil {
-			uec, hasUEC = parseFlexibleInt64(probe.Actor.State.UECBalance)
-		}
 		h.deck.mu.RLock()
 		shipName := h.deck.snap.ShipName
 		themeID := h.deck.snap.ThemeID
@@ -292,6 +335,10 @@ func (h *Hub) BroadcastTelemetry(msg []byte) {
 func (h *Hub) BroadcastJoyLive(snap LiveMonitorSnapshot) {
 	h.mu.Lock()
 	h.lastJoySnap = snap
+	if len(h.joyClients) == 0 {
+		h.mu.Unlock()
+		return
+	}
 	targets := make([]*wsClient, 0, len(h.joyClients))
 	for c := range h.joyClients {
 		targets = append(targets, c)
@@ -351,6 +398,10 @@ func (h *Hub) BroadcastOps(snap OpsSnapshot) {
 
 func (h *Hub) broadcast(msg []byte) {
 	h.mu.RLock()
+	if len(h.clients) == 0 {
+		h.mu.RUnlock()
+		return
+	}
 	targets := make([]*wsClient, 0, len(h.clients))
 	for c := range h.clients {
 		targets = append(targets, c)

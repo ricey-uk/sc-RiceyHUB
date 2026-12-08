@@ -43,8 +43,9 @@ type MetaStatus struct {
 	Target          string `json:"target,omitempty"`
 	Service         string `json:"service,omitempty"`
 	Method          string `json:"method,omitempty"`
-	NativeActions50 bool   `json:"nativeActions50"`
-	NativeActionCnt int    `json:"nativeActionCount,omitempty"`
+	NativeActions50 bool     `json:"nativeActions50"`
+	NativeActionCnt int      `json:"nativeActionCount,omitempty"`
+	UnknownFields   []string `json:"unknownFields,omitempty"`
 }
 
 // StreamConfig configures live gRPC telemetry streaming.
@@ -419,7 +420,7 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 			hub.SetNativeActions(nil)
 		}
 
-		hub.SetMeta(MetaStatus{
+		meta := MetaStatus{
 			Mode:            "live",
 			Connected:       true,
 			InputBackend:    hub.InputBackend(),
@@ -429,9 +430,31 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 			Method:          resolvedMethod,
 			NativeActions50: len(actions) > 0,
 			NativeActionCnt: len(actions),
-		})
+		}
+		seenUnknown := map[string]bool{}
+		recordUnknown := func(dm *dynamic.Message) {
+			if dm == nil {
+				return
+			}
+			added := collectUnknownFields(dm, "", seenUnknown)
+			if len(added) > 0 {
+				log.Printf("Unmapped protobuf fields detected on SC wire: %v", added)
+				var all []string
+				for k := range seenUnknown {
+					all = append(all, k)
+				}
+				meta.UnknownFields = all
+				hub.SetMeta(meta)
+			}
+		}
+
+		var frameCount uint64
+
+		hub.SetMeta(meta)
 
 		if dynMsg, ok := firstResp.(*dynamic.Message); ok {
+			frameCount++
+			recordUnknown(dynMsg)
 			if jsonBytes, mErr := dynMsg.MarshalJSONPB(marshaler); mErr == nil {
 				hub.BroadcastTelemetry(jsonBytes)
 			}
@@ -448,6 +471,10 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 			dynMsg, ok := resp.(*dynamic.Message)
 			if !ok {
 				continue
+			}
+			frameCount++
+			if frameCount <= 15 || frameCount%100 == 0 {
+				recordUnknown(dynMsg)
 			}
 			jsonBytes, err := dynMsg.MarshalJSONPB(marshaler)
 			if err == nil {
@@ -1001,6 +1028,46 @@ func boolToFloat(b bool, v float64) float64 {
 		return v
 	}
 	return 0
+}
+
+func collectUnknownFields(msg *dynamic.Message, prefix string, seen map[string]bool) []string {
+	if msg == nil {
+		return nil
+	}
+	var added []string
+	for _, tag := range msg.GetUnknownFields() {
+		key := fmt.Sprintf("%s#%d", prefix, tag)
+		if prefix == "" {
+			key = fmt.Sprintf("root#%d", tag)
+		}
+		if !seen[key] {
+			seen[key] = true
+			added = append(added, key)
+		}
+	}
+	for _, fd := range msg.GetKnownFields() {
+		if !msg.HasField(fd) {
+			continue
+		}
+		if fd.GetMessageType() == nil {
+			continue
+		}
+		nextPrefix := fd.GetName()
+		if prefix != "" {
+			nextPrefix = prefix + "." + nextPrefix
+		}
+		if fd.IsRepeated() {
+			n := msg.FieldLength(fd)
+			for i := 0; i < n; i++ {
+				if sub, ok := msg.GetRepeatedField(fd, i).(*dynamic.Message); ok {
+					added = append(added, collectUnknownFields(sub, nextPrefix, seen)...)
+				}
+			}
+		} else if sub, ok := msg.GetField(fd).(*dynamic.Message); ok {
+			added = append(added, collectUnknownFields(sub, nextPrefix, seen)...)
+		}
+	}
+	return added
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) {

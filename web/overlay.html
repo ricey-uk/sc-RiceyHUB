@@ -215,6 +215,9 @@
     let profile = null;
     let liveJoy = { left: { buttons: [] }, right: { buttons: [] }, activeModifiers: [] };
     let opsData = null;
+    let currentOverlayMode = 'mini';
+    let currentDrawerPane = 'hosas';
+    let lastHosasSig = '';
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -235,14 +238,22 @@
 
     function applyMode(mode) {
       const m = (mode || 'mini').toLowerCase();
+      const changed = m !== currentOverlayMode;
+      currentOverlayMode = m;
       document.body.classList.remove('mode-mini', 'mode-expanded', 'mode-hidden');
       document.body.classList.add('mode-' + m);
+      if (changed && m === 'expanded' && currentDrawerPane === 'hosas') {
+        lastHosasSig = '';
+        renderHosas();
+      }
     }
 
     function setPane(p) {
+      currentDrawerPane = p;
       document.querySelectorAll('.dtab').forEach(b => b.classList.toggle('active', b.dataset.pane === p));
       document.querySelectorAll('.dpane').forEach(el => el.classList.toggle('active', el.id === 'pane-' + p));
       if (p === 'trade') loadQuickRoutes();
+      if (p === 'hosas') { lastHosasSig = ''; renderHosas(); }
     }
 
     async function setOverlayMode(mode) {
@@ -332,11 +343,21 @@
 
     function renderHosas() {
       if (!profile) return;
-      const pressedL = new Set((liveJoy.left && liveJoy.left.buttons) || []);
-      const pressedR = new Set((liveJoy.right && liveJoy.right.buttons) || []);
-      document.getElementById('leftConn').textContent = (liveJoy.left && liveJoy.left.connected) ? 'CONNECTED' : 'OFFLINE';
-      document.getElementById('rightConn').textContent = (liveJoy.right && liveJoy.right.connected) ? 'CONNECTED' : 'OFFLINE';
+      // Skip 30 Hz joystick DOM rebuilds while overlay is in click-through mini/hidden mode or another tab
+      if (currentOverlayMode !== 'expanded' || currentDrawerPane !== 'hosas') return;
+      const btnsL = (liveJoy.left && liveJoy.left.buttons) || [];
+      const btnsR = (liveJoy.right && liveJoy.right.buttons) || [];
       const mods = liveJoy.activeModifiers || [];
+      const connL = Boolean(liveJoy.left && liveJoy.left.connected);
+      const connR = Boolean(liveJoy.right && liveJoy.right.connected);
+      const sig = `${connL}|${connR}|${btnsL.join(',')}|${btnsR.join(',')}|${mods.join(',')}|${(profile.bindings || []).length}`;
+      if (sig === lastHosasSig) return;
+      lastHosasSig = sig;
+
+      const pressedL = new Set(btnsL);
+      const pressedR = new Set(btnsR);
+      document.getElementById('leftConn').textContent = connL ? 'CONNECTED' : 'OFFLINE';
+      document.getElementById('rightConn').textContent = connR ? 'CONNECTED' : 'OFFLINE';
       document.getElementById('modBadge').textContent = 'MOD: ' + (mods.length ? mods.join('+').toUpperCase() : 'NONE');
 
       const renderStick = (stick, pressedSet) => {
@@ -370,33 +391,47 @@
       `).join('');
     }
 
-    function connectAll() {
+    let wsDeck = null, wsOps = null, wsJoy = null;
+
+    function connectDeckWS() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-
-      const wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
+      if (wsDeck) { try { wsDeck.onclose = null; wsDeck.close(); } catch {} }
+      wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
       wsDeck.onmessage = (ev) => { try { renderDeck(JSON.parse(ev.data)); } catch {} };
-      wsDeck.onclose = () => setTimeout(() => {
-        const w = new WebSocket(`${proto}//${location.host}/ws/deck`);
-        w.onmessage = wsDeck.onmessage;
-      }, 2000);
+      wsDeck.onclose = () => setTimeout(connectDeckWS, 2000);
+    }
 
-      const wsOps = new WebSocket(`${proto}//${location.host}/ws/ops`);
+    function connectOpsWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      if (wsOps) { try { wsOps.onclose = null; wsOps.close(); } catch {} }
+      wsOps = new WebSocket(`${proto}//${location.host}/ws/ops`);
       wsOps.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'ops' && msg.data) renderOps(msg.data);
         } catch {}
       };
-      wsOps.onclose = () => setTimeout(connectAll, 2500);
+      wsOps.onclose = () => setTimeout(connectOpsWS, 2500);
+    }
 
-      const wsJoy = new WebSocket(`${proto}//${location.host}/ws/joy`);
+    function connectJoyWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      if (wsJoy) { try { wsJoy.onclose = null; wsJoy.close(); } catch {} }
+      wsJoy = new WebSocket(`${proto}//${location.host}/ws/joy`);
       wsJoy.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'live' && msg.data) { liveJoy = msg.data; renderHosas(); }
-          else if (msg.type === 'profile' && msg.profile) { profile = msg.profile; renderHosas(); }
+          else if (msg.type === 'profile' && msg.profile) { profile = msg.profile; lastHosasSig = ''; renderHosas(); }
         } catch {}
       };
+      wsJoy.onclose = () => setTimeout(connectJoyWS, 2500);
+    }
+
+    function connectAll() {
+      connectDeckWS();
+      connectOpsWS();
+      connectJoyWS();
     }
 
     (async () => {

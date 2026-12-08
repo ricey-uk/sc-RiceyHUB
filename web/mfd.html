@@ -711,6 +711,7 @@
     .fma-tag.warn { border-color: var(--warn); color: var(--warn); }
     .fma-tag.danger { border-color: var(--danger); color: var(--danger); }
     .fma-tag.primary { border-color: var(--primary); color: var(--primary); }
+    .fma-tag.secondary { border-color: var(--secondary); color: var(--secondary); }
 
     .pfd-eicas {
       display: grid;
@@ -911,6 +912,17 @@
     .mfd-btn.active .led { background: var(--primary); box-shadow: 0 0 10px var(--primary); }
     .mfd-btn.active .sub { color: var(--primary); border-color: color-mix(in oklch, var(--primary) 45%, transparent); }
 
+    .mfd-btn.secondary.active {
+      border-color: var(--secondary);
+      background:
+        linear-gradient(180deg, color-mix(in oklch, var(--secondary) 22%, transparent) 0%, color-mix(in oklch, var(--secondary) 8%, transparent) 100%),
+        var(--bg-card);
+      box-shadow: inset 0 0 14px color-mix(in oklch, var(--secondary) 16%, transparent);
+    }
+
+    .mfd-btn.secondary.active .led { background: var(--secondary); box-shadow: 0 0 10px var(--secondary); }
+    .mfd-btn.secondary.active .sub { color: var(--secondary); border-color: color-mix(in oklch, var(--secondary) 45%, transparent); }
+
     .mfd-btn.warn.active, .mfd-btn.transitioning {
       border-color: var(--warn);
       background:
@@ -920,6 +932,7 @@
 
     .mfd-btn.warn.active .led, .mfd-btn.transitioning .led { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
     .mfd-btn.warn.active .sub, .mfd-btn.transitioning .sub { color: var(--warn); border-color: color-mix(in oklch, var(--warn) 45%, transparent); }
+    .mfd-btn.transitioning .led { animation: lampFlash 0.7s ease-in-out infinite; }
 
     .mfd-btn.danger.active {
       border-color: var(--danger);
@@ -1877,8 +1890,8 @@
         <div class="switch-bank">
           <div class="bank-label">QUANTUM &amp; COUNTERMEASURES</div>
           <div class="bank-grid">
-            <button class="mfd-btn warn" id="btn-quantum" onclick="sendCmd('ship.quantum', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">B</span></div><span class="btn-title">QUANTUM</span><span class="sub" id="sub-quantum">--</span></button>
-            <button class="mfd-btn danger" id="btn-master" onclick="sendCmd('ship.master_mode', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">HOLD B</span></div><span class="btn-title" id="label-master">SCM / NAV</span><span class="sub" id="sub-master">--</span></button>
+            <button class="mfd-btn secondary" id="btn-quantum" onclick="sendCmd('ship.quantum', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">B</span></div><span class="btn-title">QUANTUM</span><span class="sub" id="sub-quantum">--</span></button>
+            <button class="mfd-btn" id="btn-master" onclick="sendCmd('ship.master_mode', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">HOLD B</span></div><span class="btn-title" id="label-master">SCM MODE</span><span class="sub" id="sub-master">--</span></button>
             <button class="mfd-btn" id="btn-ping" onclick="sendCmd('ship.ping', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">TAB</span></div><span class="btn-title">PING</span><span class="sub">RADAR</span></button>
             <button class="mfd-btn warn" id="btn-decoy" onclick="sendCmd('ship.decoy', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">H</span></div><span class="btn-title">DECOY</span><span class="sub" id="sub-decoy">--</span></button>
           </div>
@@ -2346,23 +2359,60 @@
     // ---- Modern Glass-Cockpit PFD Tape & Reticle Renderers ----
     const SHIELD_ARC_LEN = 125.66; // 90 deg arc at radius 80
     let lastHeadingDeg = 0;
+    let cachedHeadingWidth = 900;
+    let lastHdgRenderKey = '';
+    let lastSpdRenderKey = '';
+    let lastAltRenderKey = '';
+    let lastPowerSig = '';
+    let lastIfcsSig = '';
+    let lastWeaponsSig = '';
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function measureHeadingWrap() {
+      const wrap = document.getElementById('pfdHeadingWrap');
+      if (wrap && wrap.clientWidth > 0) {
+        cachedHeadingWidth = Math.max(320, Math.round(wrap.clientWidth));
+      }
+    }
+    measureHeadingWrap();
+    if (typeof ResizeObserver !== 'undefined') {
+      const wrapEl = document.getElementById('pfdHeadingWrap');
+      if (wrapEl) {
+        new ResizeObserver(() => {
+          const prev = cachedHeadingWidth;
+          measureHeadingWrap();
+          if (cachedHeadingWidth !== prev) {
+            lastHdgRenderKey = '';
+            renderHeadingTape(lastHeadingDeg);
+          }
+        }).observe(wrapEl);
+      }
+    }
 
     function renderHeadingTape(hdgDeg) {
       const svg = document.getElementById('pfdHeadingSvg');
-      const wrap = document.getElementById('pfdHeadingWrap');
       const g = document.getElementById('hdgTicks');
       const valEl = document.getElementById('pfdHdgVal');
       if (!svg || !g || !valEl) return;
-      if (hdgDeg === undefined || hdgDeg === null || Number.isNaN(Number(hdgDeg))) {
+      const rawNum = Number(hdgDeg);
+      if (hdgDeg === undefined || hdgDeg === null || !Number.isFinite(rawNum) || Math.abs(rawNum) > 1e30) {
         valEl.textContent = '---°';
         return;
       }
-      lastHeadingDeg = Number(hdgDeg);
+      lastHeadingDeg = rawNum;
       const hdg = ((lastHeadingDeg % 360) + 360) % 360;
-      valEl.textContent = `${Math.round(hdg).toString().padStart(3, '0')}°`;
+      const roundedHdg = Math.round(hdg) % 360;
+      const w = cachedHeadingWidth || 900;
+      const key = `${hdg.toFixed(1)}|${w}`;
+      if (key === lastHdgRenderKey) return;
+      lastHdgRenderKey = key;
 
-      // Match SVG viewBox width 1:1 to actual pixel width so ticks and text never stretch!
-      const w = Math.max(320, Math.round((wrap && wrap.clientWidth) || 900));
+      valEl.textContent = `${roundedHdg.toString().padStart(3, '0')}°`;
+
+      // Match SVG viewBox width 1:1 to cached pixel width so ticks and text never stretch without layout thrash!
       const h = 54;
       const cx = w / 2;
       svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
@@ -2388,7 +2438,11 @@
       g.innerHTML = out;
     }
 
-    window.addEventListener('resize', () => renderHeadingTape(lastHeadingDeg));
+    window.addEventListener('resize', () => {
+      measureHeadingWrap();
+      lastHdgRenderKey = '';
+      renderHeadingTape(lastHeadingDeg);
+    });
 
     function renderSpeedTape(speed, modeLabel, boost) {
       const g = document.getElementById('spdTicks');
@@ -2398,23 +2452,30 @@
 
       const spd = Math.max(0, Number(speed ?? 0));
       valEl.textContent = Number.isNaN(spd) ? '---' : String(Math.round(spd));
-      if (modeEl && modeLabel) modeEl.textContent = modeLabel;
-
-      const pxPerUnit = 0.85; // ~165 m/s visible above & below center
-      const centerY = 170;
-      const startV = Math.max(0, Math.floor((spd - 190) / 20) * 20);
-      const endV = Math.ceil((spd + 190) / 20) * 20;
-      let out = '';
-      for (let v = startV; v <= endV; v += 20) {
-        const y = centerY - (v - spd) * pxPerUnit;
-        if (y < 28 || y > 312) continue;
-        const major = v % 100 === 0;
-        out += `<line x1="${major ? 106 : 114}" y1="${y.toFixed(1)}" x2="124" y2="${y.toFixed(1)}" stroke="${major ? 'var(--primary)' : 'var(--text-muted)'}" stroke-width="${major ? 1.5 : 1}" opacity="${major ? 0.9 : 0.45}" />`;
-        if (major) {
-          out += `<text x="100" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10" font-weight="700">${v}</text>`;
-        }
+      if (modeEl && modeLabel) {
+        modeEl.textContent = modeLabel;
+        modeEl.setAttribute('fill', modeLabel === 'NAV' ? 'var(--secondary)' : (modeLabel === 'STLTH' ? 'var(--warn)' : 'var(--primary)'));
       }
-      g.innerHTML = out;
+
+      const spdKey = Number.isFinite(spd) ? spd.toFixed(1) : 'nan';
+      if (spdKey !== lastSpdRenderKey) {
+        lastSpdRenderKey = spdKey;
+        const pxPerUnit = 0.85; // ~165 m/s visible above & below center
+        const centerY = 170;
+        const startV = Math.max(0, Math.floor((spd - 190) / 20) * 20);
+        const endV = Math.ceil((spd + 190) / 20) * 20;
+        let out = '';
+        for (let v = startV; v <= endV; v += 20) {
+          const y = centerY - (v - spd) * pxPerUnit;
+          if (y < 28 || y > 312) continue;
+          const major = v % 100 === 0;
+          out += `<line x1="${major ? 106 : 114}" y1="${y.toFixed(1)}" x2="124" y2="${y.toFixed(1)}" stroke="${major ? 'var(--primary)' : 'var(--text-muted)'}" stroke-width="${major ? 1.5 : 1}" opacity="${major ? 0.9 : 0.45}" />`;
+          if (major) {
+            out += `<text x="100" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10" font-weight="700">${v}</text>`;
+          }
+        }
+        g.innerHTML = out;
+      }
 
       if (boost) {
         const resPct = Math.max(0, Math.min(100, toPct(boost.reserves) ?? 0));
@@ -2433,7 +2494,7 @@
       }
     }
 
-    function renderAltitudeTape(alt, radarAlt, vsi) {
+    function renderAltitudeTape(alt, radarAlt, vsi, isLanded, isSurfaceVeh) {
       const g = document.getElementById('altTicks');
       const valEl = document.getElementById('pfdAltVal');
       const unitEl = document.getElementById('pfdAltUnit');
@@ -2441,54 +2502,71 @@
       const raltBox = document.getElementById('pfdRaltBox');
       if (!g || !valEl) return;
 
-      const altNum = Number(alt);
-      const isSpace = alt === undefined || alt === null || Number.isNaN(altNum) || Math.abs(altNum) > 1e30;
-      if (isSpace) {
-        valEl.textContent = 'SPACE';
-        unitEl.textContent = 'EXOSPHERE';
-        g.innerHTML = `<text x="60" y="90" text-anchor="middle" fill="var(--text-muted)" font-size="9" opacity="0.6">NO ATMO ALT</text>`;
-      } else {
-        if (Math.abs(altNum) >= 10000) {
-          valEl.textContent = (altNum / 1000).toFixed(1);
-          unitEl.textContent = 'KM ASL';
+      let altNum = Number(alt);
+      const isSpace = alt === undefined || alt === null || !Number.isFinite(altNum) || Math.abs(altNum) > 1e30;
+      if (!isSpace && (isLanded || isSurfaceVeh) && altNum < 0 && altNum > -10) altNum = 0;
+      const altKey = isSpace ? 'SPACE' : String(Math.round(altNum));
+      if (altKey !== lastAltRenderKey) {
+        lastAltRenderKey = altKey;
+        if (isSpace) {
+          valEl.textContent = 'SPACE';
+          unitEl.textContent = 'EXOSPHERE';
+          g.innerHTML = `<text x="60" y="90" text-anchor="middle" fill="var(--text-muted)" font-size="9" opacity="0.6">NO ATMO ALT</text>`;
         } else {
-          valEl.textContent = String(Math.round(altNum));
-          unitEl.textContent = 'M ASL';
-        }
-
-        const step = Math.abs(altNum) >= 10000 ? 500 : 100;
-        const majorStep = step * 5;
-        const pxPerUnit = 132 / (step * 6);
-        const centerY = 160;
-        const startA = Math.floor((altNum - step * 7) / step) * step;
-        const endA = Math.ceil((altNum + step * 7) / step) * step;
-        let out = '';
-        for (let a = startA; a <= endA; a += step) {
-          const y = centerY - (a - altNum) * pxPerUnit;
-          if (y < 28 || y > 292) continue;
-          const major = a % majorStep === 0;
-          out += `<line x1="8" y1="${y.toFixed(1)}" x2="${major ? 26 : 18}" y2="${y.toFixed(1)}" stroke="${major ? 'var(--primary)' : 'var(--text-muted)'}" stroke-width="${major ? 1.5 : 1}" opacity="${major ? 0.9 : 0.45}" />`;
-          if (major) {
-            const lbl = Math.abs(a) >= 10000 ? `${(a / 1000).toFixed(1)}k` : String(a);
-            out += `<text x="31" y="${(y + 3.5).toFixed(1)}" text-anchor="start" fill="var(--text-muted)" font-size="10" font-weight="700">${lbl}</text>`;
+          if (Math.abs(altNum) >= 10000) {
+            valEl.textContent = (altNum / 1000).toFixed(1);
+            unitEl.textContent = 'KM ASL';
+          } else {
+            valEl.textContent = String(Math.round(altNum));
+            unitEl.textContent = 'M ASL';
           }
+
+          const step = Math.abs(altNum) >= 10000 ? 500 : 100;
+          const majorStep = step * 5;
+          const pxPerUnit = 132 / (step * 6);
+          const centerY = 160;
+          const startA = Math.floor((altNum - step * 7) / step) * step;
+          const endA = Math.ceil((altNum + step * 7) / step) * step;
+          let out = '';
+          for (let a = startA; a <= endA; a += step) {
+            const y = centerY - (a - altNum) * pxPerUnit;
+            if (y < 28 || y > 292) continue;
+            const major = a % majorStep === 0;
+            out += `<line x1="8" y1="${y.toFixed(1)}" x2="${major ? 26 : 18}" y2="${y.toFixed(1)}" stroke="${major ? 'var(--primary)' : 'var(--text-muted)'}" stroke-width="${major ? 1.5 : 1}" opacity="${major ? 0.9 : 0.45}" />`;
+            if (major) {
+              const lbl = Math.abs(a) >= 10000 ? `${(a / 1000).toFixed(1)}k` : String(a);
+              out += `<text x="31" y="${(y + 3.5).toFixed(1)}" text-anchor="start" fill="var(--text-muted)" font-size="10" font-weight="700">${lbl}</text>`;
+            }
+          }
+          g.innerHTML = out;
         }
-        g.innerHTML = out;
       }
 
       // Radar Altitude AGL
-      const raltNum = Number(radarAlt);
-      const raltSpace = radarAlt === undefined || radarAlt === null || Number.isNaN(raltNum) || Math.abs(raltNum) > 1e30;
+      let raltNum = Number(radarAlt);
+      const raltSpace = radarAlt === undefined || radarAlt === null || !Number.isFinite(raltNum) || Math.abs(raltNum) > 1e30;
+      if (!raltSpace && (isLanded || isSurfaceVeh) && raltNum < 0 && raltNum > -10) raltNum = 0;
       if (raltEl && raltBox) {
-        raltEl.textContent = raltSpace ? '---' : fmtAlt(raltNum);
-        const low = !raltSpace && raltNum < 150;
-        const crit = !raltSpace && raltNum < 40;
-        raltEl.setAttribute('fill', crit ? 'var(--danger)' : (low ? 'var(--warn)' : 'var(--primary)'));
-        raltBox.setAttribute('stroke', crit ? 'var(--danger)' : (low ? 'var(--warn)' : 'var(--border)'));
+        if (raltSpace) {
+          raltEl.textContent = '---';
+          raltEl.setAttribute('fill', 'var(--primary)');
+          raltBox.setAttribute('stroke', 'var(--border)');
+        } else if (isLanded || isSurfaceVeh) {
+          raltEl.textContent = fmtAlt(raltNum);
+          raltEl.setAttribute('fill', 'var(--ok)');
+          raltBox.setAttribute('stroke', 'var(--ok)');
+        } else {
+          raltEl.textContent = fmtAlt(raltNum);
+          const low = raltNum >= 0 && raltNum < 150;
+          const crit = raltNum >= 0 && raltNum < 40;
+          raltEl.setAttribute('fill', crit ? 'var(--danger)' : (low ? 'var(--warn)' : 'var(--primary)'));
+          raltBox.setAttribute('stroke', crit ? 'var(--danger)' : (low ? 'var(--warn)' : 'var(--border)'));
+        }
       }
 
       // VSI Bar
-      const vsiNum = Number(vsi ?? 0);
+      const rawVsi = Number(vsi ?? 0);
+      const vsiNum = (Number.isFinite(rawVsi) && Math.abs(rawVsi) < 1e30) ? rawVsi : 0;
       const vsiBar = document.getElementById('pfdVsiBar');
       const vsiVal = document.getElementById('pfdVsiVal');
       if (vsiBar && vsiVal) {
@@ -2573,6 +2651,7 @@
       if (!vs) return null;
       const mfgRaw = String(vs.manufacturer || '').toLowerCase().trim();
       const nameRaw = String(vs.name || '').toLowerCase().trim();
+      const clsRaw = String(vs.className || '').toLowerCase().trim();
 
       // Check Mirai before MISC since Mirai ships are sometimes grouped under MISC lore.
       const order = [
@@ -2586,13 +2665,86 @@
           if (MANUFACTURER_THEMES[id].keys.some(k => mfgRaw.includes(k))) return id;
         }
       }
-      if (nameRaw) {
-        const prefix = nameRaw.split(/[_\s-]/)[0];
+      for (const candidate of [nameRaw, clsRaw]) {
+        if (!candidate) continue;
+        const prefix = candidate.split(/[_\s-]/)[0];
         for (const id of order) {
-          if (MANUFACTURER_THEMES[id].keys.some(k => prefix === k || nameRaw.startsWith(k + '_'))) return id;
+          if (MANUFACTURER_THEMES[id].keys.some(k => prefix === k || candidate.startsWith(k + '_'))) return id;
         }
       }
       return null;
+    }
+
+    function formatShipDisplayName(className, rawName) {
+      const cls = String(className || '').trim();
+      const raw = String(rawName || '').trim();
+      let src = cls.includes('_') ? cls : (raw || cls);
+      if (!src) return 'UNKNOWN VESSEL';
+      src = src.replace(/[_-]\d{4,}$/, '');
+      const parts = src.replace(/-/g, '_').split('_').filter(Boolean);
+      const mfgMap = {
+        AEGS: 'AEGIS', ANVL: 'ANVIL', CRUS: 'CRUSADER', DRAK: 'DRAKE',
+        ORIG: 'ORIGIN', MIRA: 'MIRAI', ESPR: 'ESPERIA', KRIG: 'KRUGER',
+        TMBL: 'TUMBRIL', GRIN: 'GREYCAT', GAMA: 'GATAC',
+        AOPO: 'AOPOA', XIAN: 'AOPOA', VNCL: 'VANDUUL'
+      };
+      const clean = parts.map((p, i) => {
+        const u = p.toUpperCase();
+        return i === 0 && mfgMap[u] ? mfgMap[u] : u;
+      });
+      return clean.length ? clean.join(' ') : 'UNKNOWN VESSEL';
+    }
+
+    function cleanWeaponName(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return 'Weapon';
+      s = s.replace(/[_-]\d{6,}$/, '');
+      s = s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+      return s;
+    }
+
+    function cleanSeatName(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return '--';
+      s = s.replace(/[_-]\d{6,}$/, '');
+      const m = s.match(/Seat[_-](.+)$/i);
+      if (m && m[1]) {
+        return `${m[1].replace(/[_-]+/g, ' ').trim()} Seat`;
+      }
+      return s.replace(/[_-]+/g, ' ').trim();
+    }
+
+    function resolveShieldFaces(rawFaces, fallbackPct) {
+      if (!Array.isArray(rawFaces) || rawFaces.length === 0) {
+        return [fallbackPct, fallbackPct, fallbackPct, fallbackPct];
+      }
+      if (rawFaces.length >= 4) {
+        return [0, 1, 2, 3].map(i => {
+          const p = toPct(rawFaces[i]);
+          return p !== null ? Math.round(p) : fallbackPct;
+        });
+      }
+      if (rawFaces.length === 2) {
+        const f0 = toPct(rawFaces[0]);
+        const f1 = toPct(rawFaces[1]);
+        const fore = f0 !== null ? Math.round(f0) : fallbackPct;
+        const aft = f1 !== null ? Math.round(f1) : fallbackPct;
+        const avg = Math.round((fore + aft) / 2);
+        return [fore, avg, aft, avg];
+      }
+      const f0 = toPct(rawFaces[0]);
+      const p = f0 !== null ? Math.round(f0) : fallbackPct;
+      return [p, p, p, p];
+    }
+
+    function normalizeAnn(raw) {
+      const s = String(raw || '').toUpperCase().trim();
+      if (s.includes('MAJOR_FLASHING')) return 'major_flashing';
+      if (s.includes('MAJOR')) return 'major';
+      if (s.includes('MINOR_FLASHING')) return 'minor_flashing';
+      if (s.includes('MINOR')) return 'minor';
+      if (s.includes('NOMINAL')) return 'nominal';
+      return 'off';
     }
 
     // Default to AUTO mode unless the user explicitly selected a manual override previously.
@@ -2641,15 +2793,18 @@
     function toPct(val) {
       if (val === undefined || val === null) return null;
       const n = Number(val);
-      if (Number.isNaN(n)) return null;
-      return n <= 1.0001 ? n * 100 : n;
+      if (!Number.isFinite(n) || n < 0 || Math.abs(n) > 1e30) return null;
+      const scaled = n <= 1.01 ? n * 100 : n;
+      return Math.max(0, Math.min(100, scaled));
     }
 
     function gaugePct(g) {
       if (!g || typeof g !== 'object') return toPct(g);
       const cur = Number(g.current ?? 0);
       const mx = Number(g.max ?? 0);
-      if (mx > 0) return (cur / mx) * 100;
+      if (!Number.isFinite(cur) || !Number.isFinite(mx)) return null;
+      if (mx > 0) return Math.max(0, Math.min(100, (cur / mx) * 100));
+      if (cur === 0 && mx === 0) return null;
       return toPct(cur);
     }
 
@@ -2747,7 +2902,11 @@
       ['fallbackConvergenceDistance', 'FALLBACK CONV']
     ];
 
+    let lastPowerSig = '';
     function renderPowerMatrix(power) {
+      const sig = POWER_CHANNELS.map(([key]) => (power && power[key]) ? '1' : '0').join('');
+      if (sig === lastPowerSig) return;
+      lastPowerSig = sig;
       const el = document.getElementById('powerMatrix');
       let onlineCount = 0;
       el.innerHTML = POWER_CHANNELS.map(([key, label, cmd, hint]) => {
@@ -2766,7 +2925,34 @@
       if (cntEl) cntEl.textContent = `${onlineCount} / ${POWER_CHANNELS.length}`;
     }
 
+    let lastIfcsSig = '';
     function renderIfcsMatrix(settings) {
+      let sig = '';
+      if (settings) {
+        for (let i = 0; i < IFCS_SWITCHES.length; i++) {
+          const [key, , kind] = IFCS_SWITCHES[i];
+          if (kind === 'avail') {
+            const av = settings[key];
+            sig += av?.active ? '2' : (av?.enabled ? '1' : '0');
+          } else {
+            sig += settings[key] ? '1' : '0';
+          }
+        }
+        sig += '|';
+        for (let i = 0; i < IFCS_BUS.length; i++) {
+          const av = settings[IFCS_BUS[i][0]];
+          sig += av?.active ? '2' : (av?.enabled ? '1' : '0');
+        }
+        sig += '|';
+        for (let i = 0; i < IFCS_HUD.length; i++) {
+          sig += settings[IFCS_HUD[i][0]] ? '1' : '0';
+        }
+      } else {
+        sig = 'NONE';
+      }
+      if (sig === lastIfcsSig) return;
+      lastIfcsSig = sig;
+
       const swEl = document.getElementById('ifcsSwitches');
       const busEl = document.getElementById('ifcsBus');
       const hudEl = document.getElementById('ifcsHud');
@@ -2807,7 +2993,21 @@
       }).join('');
     }
 
+    let lastWeaponsSig = '';
     function renderWeapons(w) {
+      const ws = (w && w.settings) || {};
+      const weps = (w && Array.isArray(w.weapons)) ? w.weapons : [];
+      const cms = (w && Array.isArray(w.countermeasures)) ? w.countermeasures : [];
+      const sig = w
+        ? `${w.presetIndex ?? 0}|${w.presetName || ''}|` +
+          weps.map(i => `${i.name}:${i.isPowered ? 1 : 0}${i.readyToFire ? 1 : 0}${i.containedInPreset ? 1 : 0}`).join(',') + '|' +
+          cms.map(c => `${c.type}:${c.amount}`).join(',') + '|' +
+          WEAPON_SWITCHES.map(([k]) => ws[k] ? '1' : '0').join('') +
+          WEAPON_PIP_SETTINGS.map(([k]) => ws[k] ? '1' : '0').join('')
+        : 'NONE';
+      if (sig === lastWeaponsSig) return;
+      lastWeaponsSig = sig;
+
       const presetEl = document.getElementById('weaponPreset');
       const listEl = document.getElementById('weaponList');
       const swEl = document.getElementById('weaponSwitches');
@@ -2817,12 +3017,11 @@
         presetEl.textContent = 'PRESET: --';
         listEl.innerHTML = '<div class="weapon-row off"><span>No weapon telemetry</span><span class="sys-pill">--</span></div>';
       } else {
-        presetEl.textContent = `PRESET #${w.presetIndex ?? 0}: ${w.presetName || 'DEFAULT'}`;
-        const weps = Array.isArray(w.weapons) ? w.weapons : [];
+        presetEl.textContent = `PRESET #${(w.presetIndex ?? 0) + 1}: ${w.presetName || 'PRIMARY'}`;
         listEl.innerHTML = weps.length
           ? weps.map(item => `
               <div class="weapon-row ${item.isPowered ? '' : 'off'}">
-                <span>${item.name || 'Weapon'}</span>
+                <span>${esc(cleanWeaponName(item.name))}</span>
                 <span style="display:flex; gap:5px; flex-shrink:0;">
                   <span class="badge" style="color:${item.isPowered ? 'var(--ok)' : 'var(--text-muted)'}">${item.isPowered ? 'PWR' : 'OFF'}</span>
                   <span class="badge" style="color:${item.readyToFire ? 'var(--primary)' : 'var(--warn)'}">${item.readyToFire ? 'RDY' : 'HOLD'}</span>
@@ -2832,7 +3031,6 @@
             `).join('')
           : '<div class="weapon-row off"><span>No weapons reported</span><span class="sys-pill">--</span></div>';
 
-        const cms = Array.isArray(w.countermeasures) ? w.countermeasures : [];
         let decoyAmt = '--', noiseAmt = '--';
         cms.forEach(c => {
           const t = String(c.type || '');
@@ -2841,10 +3039,9 @@
         });
         document.getElementById('cm-decoy').textContent = String(decoyAmt);
         document.getElementById('cm-noise').textContent = String(noiseAmt);
-        document.getElementById('sub-decoy').textContent = `REM: ${decoyAmt}`;
+        setSwitchState('btn-decoy', Number(decoyAmt) > 0, 'sub-decoy', `REM: ${decoyAmt}`);
       }
 
-      const ws = (w && w.settings) || {};
       swEl.innerHTML = WEAPON_SWITCHES.map(([key, label, cmd, hint]) => {
         const on = Boolean(ws[key]);
         return `
@@ -2876,7 +3073,7 @@
       if (eventHistory.length > 30) eventHistory.length = 30;
       document.getElementById('eventCount').textContent = String(eventHistory.length);
       document.getElementById('eventLog').innerHTML = eventHistory
-        .map(ev => `<div class="event-item ${ev.tone}"><span>${ev.name}</span><span style="color:var(--text-muted)">${ev.time}</span></div>`)
+        .map(ev => `<div class="event-item ${ev.tone}"><span>${esc(ev.name)}</span><span style="color:var(--text-muted)">${esc(ev.time)}</span></div>`)
         .join('');
     }
 
@@ -2920,7 +3117,7 @@
       }
     }
 
-    function updateActor(actor) {
+    function updateActor(actor, hasVehicleInFrame) {
       if (!actor) return;
       const v = actor.vitals || {};
       const st = actor.state || {};
@@ -2954,34 +3151,38 @@
       }
 
       if (v.bodyTemperature && typeof v.bodyTemperature === 'object') {
-        const bt = Number(v.bodyTemperature.current ?? 37);
-        const btPct = ((bt - 30) / (43 - 30)) * 100;
-        const btColor = (bt < 35 || bt > 39.5) ? 'var(--danger)' : ((bt < 36 || bt > 38.2) ? 'var(--warn)' : 'var(--ok)');
-        setBioCallout('temp', btPct, `${bt.toFixed(1)}°C`, btColor);
+        const bt = Number(v.bodyTemperature.current);
+        if (Number.isFinite(bt) && bt > 0 && Math.abs(bt) < 1e30) {
+          const btPct = ((bt - 30) / (43 - 30)) * 100;
+          const btColor = (bt < 35 || bt > 39.5) ? 'var(--danger)' : ((bt < 36 || bt > 38.2) ? 'var(--warn)' : 'var(--ok)');
+          setBioCallout('temp', btPct, `${bt.toFixed(1)}°C`, btColor);
+        }
       }
 
       if (v.heartRate !== undefined && v.heartRate !== null) {
         const hr = Number(v.heartRate);
-        const hrPct = ((hr - 40) / (180 - 40)) * 100;
-        const hrColor = hr > 140 ? 'var(--danger)' : (hr > 105 ? 'var(--warn)' : 'var(--ok)');
-        setBioCallout('hr', hrPct, `${Math.round(hr)} BPM`, hrColor);
+        if (Number.isFinite(hr) && hr > 0 && Math.abs(hr) < 1e30) {
+          const hrPct = ((hr - 40) / (180 - 40)) * 100;
+          const hrColor = hr > 140 ? 'var(--danger)' : (hr > 105 ? 'var(--warn)' : 'var(--ok)');
+          setBioCallout('hr', hrPct, `${Math.round(hr)} BPM`, hrColor);
 
-        const beatSec = Math.max(0.32, Math.min(1.5, 60 / Math.max(40, hr)));
-        document.documentElement.style.setProperty('--hr-dur', `${beatSec.toFixed(2)}s`);
-        document.documentElement.style.setProperty('--ecg-dur', `${(beatSec * 3).toFixed(2)}s`);
+          const beatSec = Math.max(0.32, Math.min(1.5, 60 / Math.max(40, hr)));
+          document.documentElement.style.setProperty('--hr-dur', `${beatSec.toFixed(2)}s`);
+          document.documentElement.style.setProperty('--ecg-dur', `${(beatSec * 3).toFixed(2)}s`);
 
-        const ecgBpm = document.getElementById('ecgBpmBig');
-        const ecgPath = document.getElementById('ecgPath');
-        if (ecgBpm) {
-          ecgBpm.textContent = `${Math.round(hr)} BPM`;
-          ecgBpm.style.color = hrColor;
+          const ecgBpm = document.getElementById('ecgBpmBig');
+          const ecgPath = document.getElementById('ecgPath');
+          if (ecgBpm) {
+            ecgBpm.textContent = `${Math.round(hr)} BPM`;
+            ecgBpm.style.color = hrColor;
+          }
+          if (ecgPath) ecgPath.setAttribute('stroke', hrColor);
         }
-        if (ecgPath) ecgPath.setAttribute('stroke', hrColor);
       }
 
       const loco = cleanEnum(st.locomotion, 'ACTOR_LOCOMOTION_STATE_');
       const role = cleanEnum(st.crewRole, 'ACTOR_CREW_ROLE_');
-      const seat = st.seatName || '--';
+      const seat = cleanSeatName(st.seatName);
       document.getElementById('actorRole').textContent = `${loco}${role !== '--' && role !== 'UNSPECIFIED' ? ' • ' + role : ''}`;
       document.getElementById('actorSeat').textContent = `SEAT: ${seat}`;
       document.getElementById('env-loco').textContent = `LOCO: ${loco}`;
@@ -2989,48 +3190,65 @@
       const seatPill = document.getElementById('env-seat-pill');
       if (seatPill) seatPill.textContent = `SEAT: ${seat}`;
       const footer = document.getElementById('bioStatusFooter');
-      if (footer) footer.textContent = `${loco} • ${role} • ${seat.toUpperCase()}`;
+      if (footer) footer.textContent = `${loco}${role !== '--' && role !== 'UNSPECIFIED' ? ' • ' + role : ''}${seat !== '--' ? ' • ' + seat.toUpperCase() : ''}`;
+
+      if (!hasVehicleInFrame && (loco === 'ON FOOT' || loco === 'EVA')) {
+        updateVehicle(null);
+      }
 
       if (st.uecBalance !== undefined && st.uecBalance !== null) {
-        lastUec = st.uecBalance;
-        renderUec();
+        const uecNum = Number(st.uecBalance);
+        if (Number.isFinite(uecNum) && (uecNum > 0 || lastUec === null)) {
+          lastUec = uecNum;
+          renderUec();
+        }
       }
 
-      if (v.gravity !== undefined) {
+      if (v.gravity !== undefined && v.gravity !== null) {
         const g = Number(v.gravity);
-        document.getElementById('env-grav').textContent = `${g.toFixed(2)} G`;
-        document.getElementById('env-grav-tag').textContent = g < 0.05 ? 'ZERO-G' : (g < 0.75 ? 'LOW-G' : (g <= 1.25 ? 'STD 1G' : 'HIGH-G'));
-        document.getElementById('env-grav-bar').style.width = `${Math.max(0, Math.min(100, (g / 2.0) * 100))}%`;
+        if (Number.isFinite(g) && Math.abs(g) < 1e30) {
+          document.getElementById('env-grav').textContent = `${g.toFixed(2)} G`;
+          document.getElementById('env-grav-tag').textContent = g < 0.05 ? 'ZERO-G' : (g < 0.75 ? 'LOW-G' : (g <= 1.25 ? 'STD 1G' : 'HIGH-G'));
+          document.getElementById('env-grav-bar').style.width = `${Math.max(0, Math.min(100, (g / 2.0) * 100))}%`;
+        }
       }
 
-      if (v.pressure !== undefined) {
+      if (v.pressure !== undefined && v.pressure !== null) {
         const pr = Number(v.pressure);
-        document.getElementById('env-press').textContent = `${pr.toFixed(2)} ATM`;
-        document.getElementById('env-press-tag').textContent = pr < 0.1 ? 'VACUUM' : (pr < 0.7 ? 'LOW' : (pr <= 1.3 ? 'NOMINAL' : 'HIGH'));
-        document.getElementById('env-press-bar').style.width = `${Math.max(0, Math.min(100, (pr / 2.0) * 100))}%`;
+        if (Number.isFinite(pr) && Math.abs(pr) < 1e30) {
+          document.getElementById('env-press').textContent = `${pr.toFixed(2)} ATM`;
+          document.getElementById('env-press-tag').textContent = pr < 0.1 ? 'VACUUM' : (pr < 0.7 ? 'LOW' : (pr <= 1.3 ? 'NOMINAL' : 'HIGH'));
+          document.getElementById('env-press-bar').style.width = `${Math.max(0, Math.min(100, (pr / 2.0) * 100))}%`;
+        }
       }
 
       const intox = Number(v.intoxicationLevel ?? 0);
-      document.getElementById('env-intox').textContent = String(intox);
-      document.getElementById('env-intox-tag').textContent = intox === 0 ? 'SOBER' : (intox < 40 ? 'MILD' : 'IMPAIRED');
-      document.getElementById('env-intox-bar').style.width = `${Math.max(0, Math.min(100, intox))}%`;
-
-      if (env.externalTemperature !== undefined) {
-        const et = Number(env.externalTemperature);
-        const isVac = et <= -273.0;
-        document.getElementById('env-temp').textContent = isVac ? 'VACUUM' : `${et.toFixed(1)} °C`;
-        document.getElementById('env-temp-tag').textContent = isVac ? 'DEEP SPACE' : (et < -20 ? 'CRYOGENIC' : (et > 55 ? 'SCORCHING' : 'TEMPERATE'));
-        const tPct = isVac ? 0 : Math.max(0, Math.min(100, ((et + 200) / 400) * 100));
-        const tBar = document.getElementById('env-temp-bar');
-        tBar.style.width = `${tPct}%`;
-        tBar.className = `eicas-fill ${isVac || et < -20 ? 'secondary' : (et > 55 ? 'danger' : 'ok')}`;
+      if (Number.isFinite(intox)) {
+        document.getElementById('env-intox').textContent = String(intox);
+        document.getElementById('env-intox-tag').textContent = intox === 0 ? 'SOBER' : (intox < 40 ? 'MILD' : 'IMPAIRED');
+        document.getElementById('env-intox-bar').style.width = `${Math.max(0, Math.min(100, intox))}%`;
       }
 
-      if (env.ambientRadiationRate !== undefined) {
+      if (env.externalTemperature !== undefined && env.externalTemperature !== null) {
+        const et = Number(env.externalTemperature);
+        if (Number.isFinite(et) && Math.abs(et) < 1e30) {
+          const isVac = et <= -273.0;
+          document.getElementById('env-temp').textContent = isVac ? 'VACUUM' : `${et.toFixed(1)} °C`;
+          document.getElementById('env-temp-tag').textContent = isVac ? 'DEEP SPACE' : (et < -20 ? 'CRYOGENIC' : (et > 55 ? 'SCORCHING' : 'TEMPERATE'));
+          const tPct = isVac ? 0 : Math.max(0, Math.min(100, ((et + 200) / 400) * 100));
+          const tBar = document.getElementById('env-temp-bar');
+          tBar.style.width = `${tPct}%`;
+          tBar.className = `eicas-fill ${isVac || et < -20 ? 'secondary' : (et > 55 ? 'danger' : 'ok')}`;
+        }
+      }
+
+      if (env.ambientRadiationRate !== undefined && env.ambientRadiationRate !== null) {
         const rad = Number(env.ambientRadiationRate);
-        document.getElementById('env-rad').textContent = `${rad.toFixed(3)} REM`;
-        document.getElementById('env-rad-tag').textContent = rad < 0.1 ? 'SAFE' : (rad < 1.0 ? 'ELEVATED' : 'HAZARD');
-        document.getElementById('env-rad-bar').style.width = `${Math.max(0, Math.min(100, rad * 50))}%`;
+        if (Number.isFinite(rad) && Math.abs(rad) < 1e30) {
+          document.getElementById('env-rad').textContent = `${rad.toFixed(3)} REM`;
+          document.getElementById('env-rad-tag').textContent = rad < 0.1 ? 'SAFE' : (rad < 1.0 ? 'ELEVATED' : 'HAZARD');
+          document.getElementById('env-rad-bar').style.width = `${Math.max(0, Math.min(100, rad * 50))}%`;
+        }
       }
 
       if (env.breathableAtmosphere !== undefined) {
@@ -3044,6 +3262,11 @@
     }
 
     let lastShipSilhouetteKey = '';
+    let lastFuelShipKey = '';
+    let latchedH2Pct = null;
+    let latchedQtPct = null;
+    let latchedGMax = null;
+    let latchedMasterMode = 'SCM';
 
     function updateShipSilhouette(shipName, className, isLandedMode) {
       const imgEl = document.getElementById('pfdShipImg');
@@ -3088,9 +3311,17 @@
         return;
       }
 
-      document.getElementById('shipName').textContent = String(vs.name || 'UNKNOWN VESSEL').toUpperCase();
-      const clsParts = [vs.manufacturer, vs.className, cleanEnum(vs.type, 'VEHICLE_TYPE_')].filter(x => x && x !== '--' && x !== 'UNSPECIFIED');
-      document.getElementById('shipClass').textContent = clsParts.join(' • ');
+      const shipKey = String(vs.name || vs.className || '');
+      if (shipKey !== lastFuelShipKey) {
+        lastFuelShipKey = shipKey;
+        latchedH2Pct = null;
+        latchedQtPct = null;
+        latchedGMax = null;
+        latchedMasterMode = 'SCM';
+      }
+
+      const displayShip = formatShipDisplayName(vs.className, vs.name);
+      document.getElementById('shipName').textContent = displayShip;
 
       const detectedTheme = detectManufacturerTheme(vs);
       if (detectedTheme) {
@@ -3098,8 +3329,13 @@
         if (autoThemeEnabled) applyTheme(detectedTheme);
       }
 
-      const hullPct = vs.health !== undefined ? Math.round(toPct(vs.health)) : '--';
-      document.getElementById('sysHull').textContent = `HULL: ${hullPct}%`;
+      const vtype = cleanEnum(vs.type, 'VEHICLE_TYPE_');
+      const isSurfaceVeh = vtype === 'GROUND' || vtype === 'GRAVLEV' || vtype === 'BOAT';
+
+      const mfgLabel = String(vs.manufacturer || '').trim() || (detectedTheme ? MANUFACTURER_THEMES[detectedTheme].label : '');
+      const clsDisplay = String(vs.className || '').includes('_') ? '' : String(vs.className || '').trim();
+      const clsParts = [mfgLabel, clsDisplay, vtype].filter(x => x && x !== '--' && x !== 'UNSPECIFIED');
+      document.getElementById('shipClass').textContent = clsParts.join(' • ');
 
       updateAnnunciators(vs.annunciators);
 
@@ -3108,24 +3344,54 @@
       const fset = fl.settings || {};
       const fin = fl.instruments || {};
       const pwr = vs.power || {};
+      const hasShieldsObj = Boolean(vs.shields && typeof vs.shields === 'object' && vs.shields.level !== undefined && vs.shields.level !== null);
+      const hasMasterModeObj = Boolean(vs.masterMode && typeof vs.masterMode === 'object');
+      const isSC410 = !hasShieldsObj && !hasMasterModeObj;
       const shld = vs.shields || {};
       const mm = vs.masterMode || {};
-      const doors = vs.doors || {};
+      const doors = vs.doors || null;
+      const ann = vs.annunciators || {};
+      const shldAnn = normalizeAnn(ann.shld);
+      const hitAnn = normalizeAnn(ann.hit);
+      const qdrvAnn = normalizeAnn(ann.qdrv);
+      const isLanded = Boolean(fst.isLanded);
+      const pwrOn = Boolean(pwr.powerplants);
+      const shldOn = Boolean(pwr.shieldGenerators || pwr.shieldEmitters);
+
+      // Hull resolution (SC 4.10 omits 5.0 health field -> proto3 sends 0; cross-check hit annunciator)
+      const rawHullPct = vs.health !== undefined ? toPct(vs.health) : null;
+      const hullFallbackOk = rawHullPct !== null && Math.round(rawHullPct) === 0 && (isSC410 || pwrOn) && (hitAnn === 'nominal' || hitAnn === 'off');
+      const hullDisplay = hullFallbackOk ? 'OK' : (rawHullPct !== null ? `${Math.round(rawHullPct)}%` : '--%');
+      const hullBarPct = hullFallbackOk ? 100 : rawHullPct;
+      const hullTone = hullFallbackOk ? 'ok' : (rawHullPct !== null && rawHullPct < 35 ? 'danger' : (rawHullPct !== null && rawHullPct < 70 ? 'warn' : 'ok'));
+
+      document.getElementById('sysHull').textContent = `HULL: ${hullDisplay}`;
 
       const gearDeployedNow = String(fst.gear || '').includes('DEPLOYED');
-      updateShipSilhouette(vs.name, vs.className, Boolean(fst.isLanded || gearDeployedNow));
+      updateShipSilhouette(vs.name, vs.className, Boolean(isLanded || gearDeployedNow));
 
-      document.getElementById('flightModeBanner').textContent = `HULL: ${hullPct}% • LANDED: ${fst.isLanded ? 'YES' : 'NO'}`;
+      document.getElementById('flightModeBanner').textContent = `HULL: ${hullDisplay} • LANDED: ${isLanded ? 'YES' : 'NO'}`;
 
       const modeName = cleanEnum(mm.mode, 'VEHICLE_MASTER_MODE_');
-      const shortMode = modeName.includes('NAV') ? 'NAV' : (modeName.includes('STEALTH') ? 'STLTH' : 'SCM');
+      const inferredNav410 = !isSurfaceVeh && !hasMasterModeObj && pwrOn && qdrvAnn !== 'off' && (!shldOn || shldAnn === 'off');
+      if (!isSurfaceVeh) {
+        if (hasMasterModeObj && modeName !== '--' && modeName !== 'UNSPECIFIED') {
+          latchedMasterMode = modeName.includes('NAV') ? 'NAV' : (modeName.includes('STEALTH') ? 'STLTH' : 'SCM');
+        } else if (pwrOn) {
+          latchedMasterMode = inferredNav410 ? 'NAV' : 'SCM';
+        }
+      }
+      const shortMode = isSurfaceVeh ? vtype : latchedMasterMode;
+      const isNav = !isSurfaceVeh && shortMode === 'NAV';
+      const isScmActive = !isSurfaceVeh && pwrOn && shortMode === 'SCM';
 
       // 1. Sliding Heading Compass Tape + ATM
       renderHeadingTape(fin.heading);
       const atmBadge = document.getElementById('pfdAtmBadge');
       if (atmBadge) {
-        atmBadge.textContent = fin.atmosphericDensity !== undefined
-          ? `ATM ${Number(fin.atmosphericDensity).toFixed(2)}`
+        const atmNum = Number(fin.atmosphericDensity);
+        atmBadge.textContent = (fin.atmosphericDensity !== undefined && fin.atmosphericDensity !== null && Number.isFinite(atmNum) && Math.abs(atmNum) < 1e30)
+          ? `ATM ${atmNum.toFixed(2)}`
           : 'ATM --';
       }
 
@@ -3133,66 +3399,123 @@
       renderSpeedTape(fin.speed, shortMode, fin.boost);
 
       // 3. Moving Altitude Tape + VSI + Radar AGL
-      renderAltitudeTape(fin.altitude, fin.radarAltitude, fin.verticalSpeedIndicator);
+      renderAltitudeTape(fin.altitude, fin.radarAltitude, fin.verticalSpeedIndicator, isLanded, isSurfaceVeh);
 
       // 4. Center Tactical Shield Quadrants, Hull & G-Meter
-      const shldPct = shld.level !== undefined ? Math.round(toPct(shld.level)) : null;
-      const faces = Array.isArray(shld.faces) ? shld.faces : [];
       const facePrefixes = ['F', 'S', 'A', 'P'];
-      for (let i = 0; i < 4; i++) {
-        const p = faces[i] !== undefined ? Math.round(toPct(faces[i])) : shldPct;
-        const arc = document.getElementById(`pfdShieldF${i}`);
-        const lbl = document.getElementById(`pfdSf${i}`);
-        if (arc && p !== null) {
-          const clamped = Math.max(0, Math.min(100, p));
-          arc.style.strokeDashoffset = (SHIELD_ARC_LEN * (1 - clamped / 100)).toFixed(1);
-          arc.setAttribute('stroke', clamped < 25 ? 'var(--danger)' : (clamped < 55 ? 'var(--warn)' : 'var(--primary)'));
+      let shldDisplay = '--%';
+      if (hasShieldsObj) {
+        const shldPct = Math.round(toPct(shld.level));
+        shldDisplay = `${shldPct}%`;
+        const faces = resolveShieldFaces(shld.faces, shldPct);
+        for (let i = 0; i < 4; i++) {
+          const p = faces[i];
+          const arc = document.getElementById(`pfdShieldF${i}`);
+          const lbl = document.getElementById(`pfdSf${i}`);
+          const col = p < 25 ? 'var(--danger)' : (p < 55 ? 'var(--warn)' : 'var(--primary)');
+          if (arc) {
+            arc.style.strokeDashoffset = (SHIELD_ARC_LEN * (1 - p / 100)).toFixed(1);
+            arc.setAttribute('stroke', col);
+          }
+          if (lbl) {
+            lbl.textContent = `${facePrefixes[i]} ${p}%`;
+            lbl.setAttribute('fill', col);
+          }
         }
-        if (lbl) {
-          lbl.textContent = p !== null ? `${facePrefixes[i]} ${p}%` : `${facePrefixes[i]} --%`;
-          lbl.setAttribute('fill', p !== null && p < 25 ? 'var(--danger)' : (p !== null && p < 55 ? 'var(--warn)' : 'var(--primary)'));
+      } else {
+        // SC 4.10 fallback via power + annunciators.shld
+        let fbPct = 100, fbTag = 'ON', fbCol = 'var(--primary)';
+        if (!shldOn || shldAnn === 'off') {
+          fbPct = 0; fbTag = 'OFF'; fbCol = 'var(--text-muted)';
+        } else if (shldAnn.startsWith('major')) {
+          fbPct = 15; fbTag = 'LOW'; fbCol = 'var(--danger)';
+        } else if (shldAnn.startsWith('minor')) {
+          fbPct = 50; fbTag = 'WARN'; fbCol = 'var(--warn)';
+        }
+        shldDisplay = fbTag;
+        for (let i = 0; i < 4; i++) {
+          const arc = document.getElementById(`pfdShieldF${i}`);
+          const lbl = document.getElementById(`pfdSf${i}`);
+          if (arc) {
+            arc.style.strokeDashoffset = (SHIELD_ARC_LEN * (1 - fbPct / 100)).toFixed(1);
+            arc.setAttribute('stroke', fbCol);
+          }
+          if (lbl) {
+            lbl.textContent = `${facePrefixes[i]} ${fbTag}`;
+            lbl.setAttribute('fill', fbCol);
+          }
         }
       }
 
       const coreStatus = document.getElementById('pfdCoreStatus');
-      if (coreStatus) coreStatus.textContent = `SHLD ${shldPct ?? '--'}% • HULL ${hullPct}%`;
+      if (coreStatus) coreStatus.textContent = `SHLD ${shldDisplay} • HULL ${hullDisplay}`;
 
       if (fin.gMeter) {
-        const gCur = Number(fin.gMeter.current ?? 0);
-        const gMax = Number(fin.gMeter.max || 8.0);
-        const gRatio = Math.max(0, Math.min(1, gCur / gMax));
-        const gBar = document.getElementById('pfdGBar');
-        const gVal = document.getElementById('pfdGVal');
-        const gMaxEl = document.getElementById('pfdGMax');
-        const gTone = gRatio > 0.75 ? 'var(--danger)' : (gRatio > 0.45 ? 'var(--warn)' : 'var(--ok)');
-        if (gBar) {
-          gBar.setAttribute('width', (gRatio * 262).toFixed(1));
-          gBar.setAttribute('fill', gTone);
+        const gCurRaw = Number(fin.gMeter.current ?? 0);
+        const gMaxRaw = Number(fin.gMeter.max ?? 0);
+        if (Number.isFinite(gCurRaw) && Math.abs(gCurRaw) < 1e30) {
+          if (Number.isFinite(gMaxRaw) && gMaxRaw > 0 && gMaxRaw < 1e30) {
+            latchedGMax = gMaxRaw;
+          }
+          const gMax = latchedGMax || 8.0;
+          const gAbs = Math.abs(gCurRaw);
+          const gRatio = Math.max(0, Math.min(1, gAbs / gMax));
+          const gBar = document.getElementById('pfdGBar');
+          const gVal = document.getElementById('pfdGVal');
+          const gMaxEl = document.getElementById('pfdGMax');
+          const gTone = gRatio > 0.75 ? 'var(--danger)' : (gRatio > 0.45 ? 'var(--warn)' : 'var(--ok)');
+          if (gBar) {
+            gBar.setAttribute('width', (gRatio * 262).toFixed(1));
+            gBar.setAttribute('fill', gTone);
+          }
+          if (gVal) {
+            gVal.textContent = `${gCurRaw.toFixed(1)} G`;
+            gVal.setAttribute('fill', gTone);
+          }
+          if (gMaxEl) gMaxEl.textContent = `MAX ${gMax.toFixed(1)}G`;
         }
-        if (gVal) {
-          gVal.textContent = `${gCur.toFixed(1)} G`;
-          gVal.setAttribute('fill', gTone);
-        }
-        if (gMaxEl) gMaxEl.textContent = `MAX ${gMax.toFixed(1)}G`;
       }
 
       const landedTag = document.getElementById('pfdLandedTag');
       if (landedTag) {
-        landedTag.textContent = fst.isLanded ? 'LANDED' : 'AIRBORNE';
-        landedTag.setAttribute('fill', fst.isLanded ? 'var(--ok)' : 'var(--text-muted)');
+        landedTag.textContent = isSurfaceVeh ? vtype : (isLanded ? 'LANDED' : 'AIRBORNE');
+        landedTag.setAttribute('fill', (isSurfaceVeh || isLanded) ? 'var(--ok)' : 'var(--text-muted)');
       }
 
       // 5. EICAS Lower Resource Strip & Systems Boost Panel
+      // Note: CIG zeros hydrogenFuel when engines=false, and SC 4.10 sends quantumFuel=0 while qdrv=nominal.
+      const engOn = Boolean(pwr.engines);
       const hPct = toPct(fin.hydrogenFuel);
-      if (hPct !== null) {
+      if (hPct !== null && hPct > 0) latchedH2Pct = hPct;
+      if (hPct !== null && Math.round(hPct) === 0 && !engOn) {
+        if (latchedH2Pct !== null) {
+          setEicasBar('hfuel', latchedH2Pct, `${Math.round(latchedH2Pct)}%`, 'ENG OFF', 'primary');
+        } else {
+          setEicasBar('hfuel', 0, '--%', 'ENG OFF', 'primary');
+        }
+      } else if (hPct !== null) {
         const hTone = hPct < 15 ? 'danger' : (hPct < 30 ? 'warn' : 'ok');
         setEicasBar('hfuel', hPct, `${Math.round(hPct)}%`, hPct < 15 ? 'LOW FUEL' : 'NOMINAL', hTone);
       }
 
       const qPct = toPct(fin.quantumFuel);
-      if (qPct !== null) {
-        const qTone = qPct < 15 ? 'danger' : (mm.spooled ? 'warn' : 'secondary');
-        setEicasBar('qfuel', qPct, `${Math.round(qPct)}%`, mm.spooled ? 'SPOOLED' : 'IDLE', qTone);
+      if (!isSurfaceVeh && qPct !== null && qPct > 0) latchedQtPct = qPct;
+      const qtFlashing = qdrvAnn === 'minor_flashing' || qdrvAnn === 'major_flashing';
+      const qtSpooled = !isSurfaceVeh && (hasMasterModeObj ? Boolean(mm.spooled) : qtFlashing);
+      const qtOnline = !isSurfaceVeh && pwrOn && (qtSpooled || qdrvAnn === 'nominal' || (hasMasterModeObj && isNav));
+      const qtSubLabel = isSurfaceVeh ? 'N/A' : (qtSpooled ? 'SPOOLED' : (qtOnline ? 'READY' : 'OFF'));
+      const qtUnavailable = isSurfaceVeh || (qPct !== null && Math.round(qPct) === 0 && (isSC410 || qdrvAnn === 'nominal' || !engOn || !pwrOn) && !qdrvAnn.startsWith('major') && !qdrvAnn.startsWith('minor'));
+      if (isSurfaceVeh) {
+        setEicasBar('qfuel', 0, 'N/A', 'NONE', 'secondary');
+      } else if (qtUnavailable) {
+        if (latchedQtPct !== null) {
+          setEicasBar('qfuel', latchedQtPct, `${Math.round(latchedQtPct)}%`, qtSubLabel, qtSpooled ? 'warn' : 'secondary');
+        } else {
+          setEicasBar('qfuel', 0, 'N/A', qtSubLabel, qtSpooled ? 'warn' : 'secondary');
+        }
+      } else if (qPct !== null) {
+        const qTone = qPct < 15 ? 'danger' : (qtSpooled ? 'warn' : 'secondary');
+        setEicasBar('qfuel', qPct, `${Math.round(qPct)}%`, qtSubLabel, qTone);
       }
 
       if (fin.boost) {
@@ -3213,22 +3536,21 @@
         if (bBig) bBig.textContent = `${Math.round(resPct)}%`;
       }
 
-      const hullNum = vs.health !== undefined ? toPct(vs.health) : null;
-      if (hullNum !== null) {
-        const hullTone = hullNum < 35 ? 'danger' : (hullNum < 70 ? 'warn' : 'ok');
-        setEicasBar('hull', hullNum, `${Math.round(hullNum)}%`, undefined, hullTone);
+      if (hullBarPct !== null) {
+        setEicasBar('hull', hullBarPct, hullDisplay, undefined, hullTone);
         const hBig = document.getElementById('sysHullBig');
-        if (hBig) hBig.textContent = `${Math.round(hullNum)}%`;
+        if (hBig) hBig.textContent = hullDisplay;
       }
       const shldSub = document.getElementById('eicas-shld-sub');
-      if (shldSub) shldSub.textContent = `SHLD: ${shldPct ?? '--'}%`;
+      if (shldSub) shldSub.textContent = `SHLD: ${shldDisplay}`;
       const modeSub = document.getElementById('eicas-mode-sub');
       if (modeSub) modeSub.textContent = shortMode;
 
-      // 6. PFD Flight Mode Annunciator (FMA) Tags
-      const coupledOn = Boolean(fset.ifcsCoupled?.active || fset.ifcsCoupled?.enabled);
-      const cruiseOn = Boolean(fset.ifcsCruiseMode?.active || fset.ifcsCruiseMode?.enabled);
-      const spdLimOn = Boolean(fset.ifcsSpeedLimiter?.active || fset.ifcsSpeedLimiter?.enabled);
+      // 6. PFD Flight Mode Annunciator (FMA) Tags (use .active, not .enabled which only means available)
+      const coupledOn = Boolean(fset.ifcsCoupled?.active);
+      const cruiseOn = Boolean(fset.ifcsCruiseMode?.active);
+      const cruiseStby = !cruiseOn && Boolean(fset.ifcsCruiseMode?.enabled);
+      const spdLimOn = Boolean(fset.ifcsSpeedLimiter?.active);
       setFmaTag('fma-coupled', coupledOn ? 'COUPLED' : 'DECOUPLED', coupledOn ? 'on' : 'warn');
       setFmaTag('fma-cruise', cruiseOn ? 'CRUISE ON' : 'CRUISE', cruiseOn ? 'primary' : '');
       setFmaTag('fma-spdlim', spdLimOn ? 'SPD LIM' : 'UNLIM', spdLimOn ? 'primary' : '');
@@ -3237,12 +3559,11 @@
       const vtolTxt = cleanEnum(fst.vtol, 'VEHICLE_COMPONENT_DEPLOYMENT_STATE_');
       setFmaTag('fma-gear', gearTxt === 'DEPLOYED' ? 'GEAR DN' : (gearTxt === 'RETRACTED' ? 'GEAR UP' : gearTxt), gearTxt === 'DEPLOYED' ? 'warn' : (gearTxt.includes('ING') ? 'warn' : ''));
       setFmaTag('fma-vtol', vtolTxt === 'DEPLOYED' ? 'VTOL ON' : 'VTOL', vtolTxt === 'DEPLOYED' ? 'warn' : '');
-      setFmaTag('fma-qt', mm.spooled ? 'QT SPOOLED' : shortMode, mm.spooled ? 'warn' : (shortMode === 'NAV' ? 'danger' : 'primary'));
+      setFmaTag('fma-qt', qtSpooled ? 'QT SPOOLED' : shortMode, qtSpooled ? 'warn' : (shortMode === 'NAV' ? 'secondary' : 'primary'));
 
       // 7. Switches & LEDs
       setSwitchState('btn-power', pwr.powerplants, 'sub-power', pwr.powerplants ? 'ONLINE' : 'OFF');
       setSwitchState('btn-engines', pwr.engines, 'sub-engines', pwr.engines ? 'ONLINE' : 'OFF');
-      const shldOn = Boolean(pwr.shieldGenerators || pwr.shieldEmitters);
       setSwitchState('btn-shields', shldOn, 'sub-shields', shldOn ? 'ACTIVE' : 'OFF');
       setSwitchState('btn-weapons', pwr.weapons, 'sub-weapons', pwr.weapons ? 'ARMED' : 'OFF');
 
@@ -3258,18 +3579,36 @@
 
       setSwitchState('btn-lights', vs.lightsEnabled, 'sub-lights', vs.lightsEnabled ? 'ON' : 'OFF');
 
-      const doorOpen = String(doors.openState || '').includes('OPENED');
-      const doorLocked = String(doors.lockState || '').includes('LOCKED') && !String(doors.lockState || '').includes('UNLOCKED');
-      setSwitchState('btn-doors', doorOpen, 'sub-doors', doorOpen ? 'OPEN' : 'CLOSED');
-      setSwitchState('btn-door-locks', doorLocked, 'sub-door-locks', doorLocked ? 'LOCKED' : 'UNLOCKED');
+      if (!doors) {
+        setSwitchState('btn-doors', false, 'sub-doors', 'N/A');
+        setSwitchState('btn-door-locks', false, 'sub-door-locks', 'N/A');
+      } else {
+        const doorOpen = String(doors.openState || '').includes('OPENED');
+        const doorLocked = String(doors.lockState || '').includes('LOCKED') && !String(doors.lockState || '').includes('UNLOCKED');
+        setSwitchState('btn-doors', doorOpen, 'sub-doors', doorOpen ? 'OPEN' : 'CLOSED');
+        setSwitchState('btn-door-locks', doorLocked, 'sub-door-locks', doorLocked ? 'LOCKED' : 'UNLOCKED');
+      }
 
       setSwitchState('btn-coupled', coupledOn, 'sub-coupled', coupledOn ? 'COUPLED' : 'DECOUPLED');
-      setSwitchState('btn-cruise', cruiseOn, 'sub-cruise', cruiseOn ? 'ACTIVE' : 'OFF');
+      setSwitchState('btn-cruise', cruiseOn, 'sub-cruise', cruiseOn ? 'ACTIVE' : (cruiseStby ? 'STANDBY' : 'OFF'));
 
-      const isNav = modeName.includes('NAV');
-      setSwitchState('btn-quantum', Boolean(mm.spooled), 'sub-quantum', mm.spooled ? 'SPOOLED' : 'IDLE');
-      setSwitchState('btn-master', isNav, 'sub-master', modeName !== '--' ? modeName : 'SCM/NAV');
-      document.getElementById('label-master').textContent = isNav ? 'NAV MODE' : 'SCM MODE';
+      // 3-state Quantum button: OFF (dark), READY/ONLINE (secondary cyan/blue), SPOOLED (amber pulsing)
+      const qtBtn = document.getElementById('btn-quantum');
+      if (qtBtn) {
+        qtBtn.classList.toggle('warn', qtSpooled);
+        qtBtn.classList.toggle('secondary', !qtSpooled);
+      }
+      setSwitchState('btn-quantum', qtOnline, 'sub-quantum', qtSubLabel, qtSpooled);
+
+      // Master Mode button: lit in SCM when active, dark in NAV or power-off while keeping last set mode
+      if (isSurfaceVeh) {
+        document.getElementById('label-master').textContent = vtype;
+        setSwitchState('btn-master', false, 'sub-master', 'N/A');
+      } else {
+        document.getElementById('label-master').textContent = `${shortMode} MODE`;
+        const masterSub = !pwrOn ? 'OFF' : (isScmActive ? 'ACTIVE' : (shortMode === 'NAV' ? 'NO SHLD' : 'ACTIVE'));
+        setSwitchState('btn-master', isScmActive, 'sub-master', masterSub);
+      }
 
       // Flight Light Amp tile
       const flightNvg = Boolean(fset.flightLightAmplification);
@@ -3289,12 +3628,13 @@
     }
 
     function processTelemetry(data) {
-      if (data.vehicle !== undefined) updateVehicle(data.vehicle);
-      if (data.weapons !== undefined) renderWeapons(data.weapons);
-      if (data.actor !== undefined) updateActor(data.actor);
-      if (data.events !== undefined) pushEvents(data.events);
-      if (data.forceFeedback !== undefined) updateForceFeedback(data.forceFeedback);
-      if (data.turret !== undefined) updateTurret(data.turret);
+      const hasVehicle = Boolean(data.vehicle && data.vehicle.state);
+      if (data.vehicle && typeof data.vehicle === 'object') updateVehicle(data.vehicle);
+      if (data.weapons && typeof data.weapons === 'object') renderWeapons(data.weapons);
+      if (data.actor && typeof data.actor === 'object') updateActor(data.actor, hasVehicle);
+      if (data.events && typeof data.events === 'object') pushEvents(data.events);
+      if (data.forceFeedback && typeof data.forceFeedback === 'object') updateForceFeedback(data.forceFeedback);
+      if (data.turret && typeof data.turret === 'object') updateTurret(data.turret);
     }
 
     // Native 5.0 actions & local keymap rendering
@@ -3318,10 +3658,10 @@
       listEl.innerHTML = filtered.map(a => `
         <div class="action-item">
           <div>
-            <strong>${a.actionName}</strong>
-            <div style="font-size:0.62rem; color:var(--text-muted);">${a.category}${a.holdable ? ' • HOLDABLE' : ''}</div>
+            <strong>${esc(a.actionName)}</strong>
+            <div style="font-size:0.62rem; color:var(--text-muted);">${esc(a.category)}${a.holdable ? ' • HOLDABLE' : ''}</div>
           </div>
-          <button class="btn-mini" onclick="sendNativeAction('${a.actionName}', ${a.holdable ? 350 : 0})">TRIGGER</button>
+          <button class="btn-mini" onclick="sendNativeAction('${esc(a.actionName)}', ${a.holdable ? 350 : 0})">TRIGGER</button>
         </div>
       `).join('');
     }
@@ -3332,10 +3672,10 @@
       document.getElementById('keymapList').innerHTML = entries.map(([action, bind]) => `
         <div class="action-item">
           <div>
-            <strong>${action}</strong>
-            <div style="font-size:0.62rem; color:var(--text-muted);">[${(bind.keys || []).join('+')}] • ${bind.hold_ms || 60}ms — ${bind.description || ''}</div>
+            <strong>${esc(action)}</strong>
+            <div style="font-size:0.62rem; color:var(--text-muted);">[${esc((bind.keys || []).join('+'))}] • ${Number(bind.hold_ms || 60)}ms — ${esc(bind.description || '')}</div>
           </div>
-          <button class="btn-mini" onclick="sendCmd('${action}')">SEND</button>
+          <button class="btn-mini" onclick="sendCmd('${esc(action)}')">SEND</button>
         </div>
       `).join('');
     }
@@ -3415,7 +3755,32 @@
       }
     }
 
+    let pendingTelemetry = null;
+    let pendingFramesLabel = '';
+    let rafScheduled = false;
+
+    function flushTelemetryFrame() {
+      rafScheduled = false;
+      const frame = pendingTelemetry;
+      const frames = pendingFramesLabel;
+      pendingTelemetry = null;
+      if (!frame) return;
+
+      const lastEv = document.getElementById('lastEvent');
+      if (lastEv) lastEv.textContent = `RX [${frames}] // LIVE STREAM`;
+      const insp = document.getElementById('inspector');
+      if (insp && insp.style.display === 'flex') renderInspector();
+      processTelemetry(frame);
+      if (document.body.classList.contains('initial-paint')) {
+        document.body.classList.remove('initial-paint');
+      }
+    }
+
     function connect() {
+      if (ws) {
+        ws.onclose = null;
+        try { ws.close(); } catch {}
+      }
       const pill = document.getElementById('connPill');
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${location.host}/ws`);
@@ -3456,13 +3821,41 @@
         }
 
         pkts++;
-        latestState = payload;
-        const frames = Object.keys(payload).join(',');
-        document.getElementById('lastEvent').textContent = `RX [${frames}] // ${JSON.stringify(payload).slice(0, 105)}`;
-        if (document.getElementById('inspector').style.display === 'flex') renderInspector();
-        processTelemetry(payload);
-        if (document.body.classList.contains('initial-paint')) {
-          requestAnimationFrame(() => document.body.classList.remove('initial-paint'));
+        const activeFrames = [];
+        for (const [k, v] of Object.entries(payload)) {
+          if (v !== null && v !== undefined) {
+            latestState[k] = v;
+            activeFrames.push(k);
+          }
+        }
+        // Clear stale vehicle/weapon/turret state when back on foot or EVA
+        const loco = payload.actor?.state?.locomotion;
+        if (!payload.vehicle && (loco === 'ACTOR_LOCOMOTION_STATE_ON_FOOT' || loco === 'ACTOR_LOCOMOTION_STATE_EVA')) {
+          delete latestState.vehicle;
+          delete latestState.weapons;
+          delete latestState.turret;
+        }
+
+        if (!pendingTelemetry) {
+          pendingTelemetry = Object.assign({}, payload);
+        } else {
+          for (const [k, v] of Object.entries(payload)) {
+            if (v === null || v === undefined) continue;
+            if (k === 'events' && pendingTelemetry.events && Array.isArray(pendingTelemetry.events.events) && Array.isArray(v.events)) {
+              pendingTelemetry.events = { events: pendingTelemetry.events.events.concat(v.events) };
+            } else {
+              pendingTelemetry[k] = v;
+            }
+          }
+          if (!payload.vehicle && (loco === 'ACTOR_LOCOMOTION_STATE_ON_FOOT' || loco === 'ACTOR_LOCOMOTION_STATE_EVA')) {
+            delete pendingTelemetry.vehicle;
+          }
+        }
+        pendingFramesLabel = activeFrames.join(',') || Object.keys(payload).join(',');
+
+        if (!rafScheduled) {
+          rafScheduled = true;
+          requestAnimationFrame(flushTelemetryFrame);
         }
       };
     }

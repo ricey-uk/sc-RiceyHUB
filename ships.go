@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	reTrailingEntityID = regexp.MustCompile(`[_-]\d{3,}$`)
+	reTrailingEntityID = regexp.MustCompile(`[_-]\d{4,}$`)
 	reNonSlugChars     = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
@@ -102,9 +102,48 @@ func buildShipCandidates(rawName, rawClass string) (slugs []string, scID string,
 		// Also try without leading 3-4 letter manufacturer prefix (e.g. "aegs-gladius" -> "gladius").
 		parts := strings.Split(fullSlug, "-")
 		if len(parts) >= 2 && len(parts[0]) <= 4 {
-			noPrefix := strings.Join(parts[1:], "-")
+			noPrefixParts := parts[1:]
+			noPrefix := strings.Join(noPrefixParts, "-")
 			addUnique(&slugs, noPrefix)
+
+			// Normalize Mk1/Mk2/Mk3 -> mk-i / mk-ii / mk-iii (FleetYards uses Roman numerals, e.g. "f7a-hornet-mk-ii").
+			romanParts := make([]string, 0, len(noPrefixParts)+1)
+			hasRomanChange := false
+			for _, p := range noPrefixParts {
+				switch p {
+				case "mk1":
+					romanParts = append(romanParts, "mk", "i")
+					hasRomanChange = true
+				case "mk2":
+					romanParts = append(romanParts, "mk", "ii")
+					hasRomanChange = true
+				case "mk3":
+					romanParts = append(romanParts, "mk", "iii")
+					hasRomanChange = true
+				default:
+					romanParts = append(romanParts, p)
+				}
+			}
+			if hasRomanChange {
+				addUnique(&slugs, strings.Join(romanParts, "-"))
+			}
+
+			// Handle CIG model/variant ordering like "hornet-f7a-mk2" -> FleetYards "f7a-hornet-mk-ii".
+			if len(romanParts) >= 2 {
+				swapped := append([]string{romanParts[1], romanParts[0]}, romanParts[2:]...)
+				addUnique(&slugs, strings.Join(swapped, "-"))
+				addUnique(&searchTerms, strings.Join(swapped, " "))
+			}
+
+			if hasRomanChange {
+				addUnique(&searchTerms, strings.Join(romanParts, " "))
+			}
 			addUnique(&searchTerms, strings.ReplaceAll(noPrefix, "-", " "))
+			// Broad single-token fallback (matched by scIdentifier first in resolveModel).
+			if len(noPrefixParts) >= 2 {
+				addUnique(&searchTerms, noPrefixParts[0]+" "+noPrefixParts[1])
+				addUnique(&searchTerms, noPrefixParts[0])
+			}
 		}
 		addUnique(&searchTerms, strings.ReplaceAll(fullSlug, "-", " "))
 	}

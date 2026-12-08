@@ -325,3 +325,450 @@ func TestSC410LiveFrameQuirks(t *testing.T) {
 		t.Fatalf("expected SC 4.10 hull fallback OK/ok, got %+v", ds.Tiles["tile.hull"])
 	}
 }
+
+func TestSC410HornetLiveFrameAndEdgeCases(t *testing.T) {
+	km := DefaultKeyMap()
+	hub := NewHub("dry-run", km)
+
+	// Real SC 4.10 live frame from ANVL_Hornet_F7A_Mk2:
+	// quantumFuel=0 while qdrv=NOMINAL, shields omitted & off, health=0, altitude/radarAltitude=-1.25 while landed,
+	// doors omitted, ifcsCoupled enabled=true active=false, negative G-force test, null sibling frames.
+	hornetFrame := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ANVL_Hornet_F7A_Mk2_939204871240",
+				"className": "ANVL_Hornet_F7A_Mk2",
+				"manufacturer": "",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"lightsEnabled": false,
+				"annunciators": {
+					"pwr": "ANNUNCIATOR_STATE_NOMINAL",
+					"wpn": "ANNUNCIATOR_STATE_MINOR_ON",
+					"thr": "ANNUNCIATOR_STATE_NOMINAL",
+					"shld": "ANNUNCIATOR_STATE_OFF",
+					"cool": "ANNUNCIATOR_STATE_OFF",
+					"qdrv": "ANNUNCIATOR_STATE_NOMINAL",
+					"radr": "ANNUNCIATOR_STATE_NOMINAL",
+					"prox": "ANNUNCIATOR_STATE_NOMINAL",
+					"hit": "ANNUNCIATOR_STATE_NOMINAL",
+					"misl": "ANNUNCIATOR_STATE_NOMINAL"
+				},
+				"flight": {
+					"state": {
+						"isLanded": true,
+						"gear": "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED",
+						"vtol": "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED"
+					},
+					"settings": {
+						"ifcsCoupled": { "enabled": true, "active": false },
+						"ifcsCruiseMode": { "enabled": true, "active": false }
+					},
+					"instruments": {
+						"speed": 0.0005,
+						"hydrogenFuel": 0.9981292,
+						"quantumFuel": 0,
+						"gMeter": { "current": -4.5, "max": 8.896 },
+						"boost": { "engaged": false, "output": 0, "reserves": 1, "critical": false },
+						"altitude": -1.25,
+						"radarAltitude": -1.25
+					}
+				},
+				"power": {
+					"powerplants": false,
+					"engines": true,
+					"weapons": true,
+					"shieldGenerators": false,
+					"shieldEmitters": false
+				},
+				"health": 0
+			}
+		},
+		"events": null,
+		"actor": {
+			"vitals": {
+				"health": { "current": 100, "max": 100 },
+				"oxygen": { "current": 1, "max": 1 },
+				"heartRate": 58.8
+			},
+			"state": {
+				"locomotion": "ACTOR_LOCOMOTION_STATE_SEATED",
+				"crewRole": "ACTOR_CREW_ROLE_PILOT",
+				"seatName": "ANVL_Hornet_F7C_Mk2_Seat_Pilot_939204871267",
+				"uecBalance": "7105547"
+			}
+		},
+		"forceFeedback": null,
+		"turret": null
+	}`)
+
+	hub.BroadcastTelemetry(hornetFrame)
+
+	var ds DeckStateSnapshot
+	if err := json.Unmarshal(hub.DeckStateJSON(), &ds); err != nil {
+		t.Fatal(err)
+	}
+	if ds.ShipName != "ANVIL HORNET F7A MK2" {
+		t.Fatalf("expected ANVIL HORNET F7A MK2, got %q", ds.ShipName)
+	}
+	if ds.ShipClass != "ANVIL • SPACESHIP" {
+		t.Fatalf("expected clean ShipClass ANVIL • SPACESHIP, got %q", ds.ShipClass)
+	}
+	// Quantum fuel=0 in SC 4.10 with nominal qdrv should report N/A instead of red 0% danger
+	fuel := ds.Tiles["tile.fuel"]
+	if fuel.Value != "H2 100%" || fuel.Sub != "QT N/A" || fuel.Tone != "primary" || fuel.Pct2 != nil {
+		t.Fatalf("unexpected SC 4.10 fuel tile: %+v", fuel)
+	}
+	// Landed negative AGL should be LANDED/ok, not danger
+	alt := ds.Tiles["tile.altitude"]
+	if alt.Value != "0 m" || alt.Sub != "LANDED" || alt.Tone != "ok" {
+		t.Fatalf("unexpected landed altitude tile: %+v", alt)
+	}
+	// Hull=0 in SC 4.10 even with powerplants=false should still be OK when hit=nominal
+	if ds.Tiles["tile.hull"].Value != "OK" || ds.Tiles["tile.hull"].Tone != "ok" {
+		t.Fatalf("expected SC 4.10 hull OK even powered off, got %+v", ds.Tiles["tile.hull"])
+	}
+	// Negative G-force (-4.5G) should register warn tone & positive bar pct
+	gf := ds.Tiles["tile.gforce"]
+	if gf.Tone != "warn" || gf.Pct == nil || *gf.Pct < 45 {
+		t.Fatalf("expected negative G-force warn & non-zero pct, got %+v", gf)
+	}
+	// Doors omitted -> N/A
+	if ds.Buttons["ship.doors"].Sub != "N/A" || ds.Buttons["ship.door_locks"].Sub != "N/A" {
+		t.Fatalf("expected N/A for omitted doors, got doors=%+v locks=%+v", ds.Buttons["ship.doors"], ds.Buttons["ship.door_locks"])
+	}
+	// IFCS Coupled enabled=true active=false -> DECOUP (not coupled!)
+	if ds.Buttons["ship.coupled"].Active || ds.Buttons["ship.coupled"].Sub != "DECOUP" {
+		t.Fatalf("expected DECOUP when active=false, got %+v", ds.Buttons["ship.coupled"])
+	}
+	// Powerplants off -> Quantum button OFF (dark), Master Mode dark keeping SCM MODE
+	if ds.Buttons["ship.quantum"].Active || ds.Buttons["ship.quantum"].Sub != "OFF" {
+		t.Fatalf("expected quantum OFF when powerplants=false, got %+v", ds.Buttons["ship.quantum"])
+	}
+	if ds.Buttons["ship.master_mode"].Active || ds.Buttons["ship.master_mode"].Title != "SCM MODE" || ds.Buttons["ship.master_mode"].Sub != "OFF" {
+		t.Fatalf("expected dark SCM MODE/OFF when powerplants=false, got %+v", ds.Buttons["ship.master_mode"])
+	}
+
+	// Partial non-vehicle frame (vehicle: null) must NOT wipe ship state in Hub or Deck
+	hub.BroadcastTelemetry([]byte(`{"vehicle": null, "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_SEATED"}}}`))
+	if err := json.Unmarshal(hub.DeckStateJSON(), &ds); err != nil {
+		t.Fatal(err)
+	}
+	if !ds.HasVehicle || ds.ShipName != "ANVIL HORNET F7A MK2" {
+		t.Fatalf("partial frame with vehicle:null wiped ship state: %+v", ds.ShipName)
+	}
+	hub.mu.RLock()
+	_, cachedVeh := hub.lastFrames["vehicle"]
+	hub.mu.RUnlock()
+	if !cachedVeh {
+		t.Fatalf("expected Hub.lastFrames to retain merged vehicle frame")
+	}
+
+	// Exiting ship to ON_FOOT clears vehicle state cleanly
+	hub.BroadcastTelemetry([]byte(`{"vehicle": null, "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_ON_FOOT"}}}`))
+	if err := json.Unmarshal(hub.DeckStateJSON(), &ds); err != nil {
+		t.Fatal(err)
+	}
+	if ds.HasVehicle || ds.ShipName != "NO VESSEL" {
+		t.Fatalf("expected ON_FOOT to clear vehicle state, got hasVeh=%v name=%q", ds.HasVehicle, ds.ShipName)
+	}
+}
+
+func TestSC410EnginesOffFuelLatchAndShipSlugNormalization(t *testing.T) {
+	// 1. Engines OFF before any H2 reading -> H2 OFF (muted), NOT 0% danger
+	tracker := NewDeckStateTracker("dry-run", DefaultKeyMap())
+	enginesOff := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ANVL_Hornet_F7A_Mk2_939204871240",
+				"className": "ANVL_Hornet_F7A_Mk2",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"annunciators": { "pwr": "ANNUNCIATOR_STATE_NOMINAL", "thr": "ANNUNCIATOR_STATE_OFF", "qdrv": "ANNUNCIATOR_STATE_NOMINAL", "hit": "ANNUNCIATOR_STATE_NOMINAL" },
+				"power": { "powerplants": true, "engines": false },
+				"flight": { "state": { "isLanded": true }, "instruments": { "hydrogenFuel": 0, "quantumFuel": 0, "gMeter": { "current": 0, "max": 0 } } }
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(enginesOff)
+	var ds DeckStateSnapshot
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	if ds.Tiles["tile.fuel"].Value != "H2 OFF" || ds.Tiles["tile.fuel"].Tone == "danger" {
+		t.Fatalf("expected H2 OFF non-danger before engines on, got %+v", ds.Tiles["tile.fuel"])
+	}
+
+	// 2. Engines ON -> latches 100% H2 and 8.9G max
+	enginesOn := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ANVL_Hornet_F7A_Mk2_939204871240",
+				"className": "ANVL_Hornet_F7A_Mk2",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"annunciators": { "pwr": "ANNUNCIATOR_STATE_NOMINAL", "thr": "ANNUNCIATOR_STATE_NOMINAL", "qdrv": "ANNUNCIATOR_STATE_NOMINAL", "hit": "ANNUNCIATOR_STATE_NOMINAL" },
+				"power": { "powerplants": true, "engines": true },
+				"flight": { "state": { "isLanded": true }, "instruments": { "hydrogenFuel": 0.998, "quantumFuel": 0, "gMeter": { "current": 0, "max": 8.9 } } }
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(enginesOn)
+	// 3. Engines OFF again -> preserves latched 100% H2 and MAX 9G instead of dropping to 0% danger
+	tracker.UpdateTelemetry(enginesOff)
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	if ds.Tiles["tile.fuel"].Value != "H2 100%" || ds.Tiles["tile.fuel"].Tone != "primary" {
+		t.Fatalf("expected latched H2 100%% when engines turned off, got %+v", ds.Tiles["tile.fuel"])
+	}
+	if ds.Tiles["tile.gforce"].Sub != "MAX 9G" {
+		t.Fatalf("expected latched MAX 9G when engines turned off, got %+v", ds.Tiles["tile.gforce"])
+	}
+	// SC 4.10 NAV mode inference: powerplants=true + qdrv=nominal + shields off
+	// -> QUANTUM lit in secondary/READY, Master Mode dark showing NAV MODE / NO SHLD
+	if !ds.Buttons["ship.quantum"].Active || ds.Buttons["ship.quantum"].Tone != "secondary" || ds.Buttons["ship.quantum"].Sub != "READY" {
+		t.Fatalf("expected QUANTUM lit secondary/READY in NAV mode, got %+v", ds.Buttons["ship.quantum"])
+	}
+	if ds.Buttons["ship.master_mode"].Active || ds.Buttons["ship.master_mode"].Title != "NAV MODE" || ds.Buttons["ship.master_mode"].Sub != "NO SHLD" {
+		t.Fatalf("expected dark NAV MODE / NO SHLD in NAV mode, got %+v", ds.Buttons["ship.master_mode"])
+	}
+
+	// 4. Power OFF while in NAV mode -> keeps last set mode (NAV MODE) dark with Sub=OFF
+	powerOff := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ANVL_Hornet_F7A_Mk2_939204871240",
+				"className": "ANVL_Hornet_F7A_Mk2",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"annunciators": { "pwr": "ANNUNCIATOR_STATE_OFF", "qdrv": "ANNUNCIATOR_STATE_OFF", "shld": "ANNUNCIATOR_STATE_OFF", "hit": "ANNUNCIATOR_STATE_NOMINAL" },
+				"power": { "powerplants": false, "engines": false }
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(powerOff)
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	if ds.Buttons["ship.master_mode"].Active || ds.Buttons["ship.master_mode"].Title != "NAV MODE" || ds.Buttons["ship.master_mode"].Sub != "OFF" {
+		t.Fatalf("expected NAV MODE preserved when powered off, got %+v", ds.Buttons["ship.master_mode"])
+	}
+
+	// 5. Switch to SCM mode (powerplants=true, qdrv=off, shields=on) -> SCM MODE lit primary/ACTIVE, QUANTUM dark/OFF
+	scmOn := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ANVL_Hornet_F7A_Mk2_939204871240",
+				"className": "ANVL_Hornet_F7A_Mk2",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"annunciators": { "pwr": "ANNUNCIATOR_STATE_NOMINAL", "qdrv": "ANNUNCIATOR_STATE_OFF", "shld": "ANNUNCIATOR_STATE_NOMINAL", "hit": "ANNUNCIATOR_STATE_NOMINAL" },
+				"power": { "powerplants": true, "engines": true, "shieldGenerators": true, "shieldEmitters": true }
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(scmOn)
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	if !ds.Buttons["ship.master_mode"].Active || ds.Buttons["ship.master_mode"].Title != "SCM MODE" || ds.Buttons["ship.master_mode"].Sub != "ACTIVE" {
+		t.Fatalf("expected lit SCM MODE / ACTIVE in SCM, got %+v", ds.Buttons["ship.master_mode"])
+	}
+	if ds.Buttons["ship.quantum"].Active || ds.Buttons["ship.quantum"].Sub != "OFF" {
+		t.Fatalf("expected dark QUANTUM / OFF in SCM, got %+v", ds.Buttons["ship.quantum"])
+	}
+
+	// 6. QT Spooling (qdrv=minor_flashing) -> QUANTUM lit warn + transitioning / SPOOLED
+	qtSpool := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ANVL_Hornet_F7A_Mk2_939204871240",
+				"className": "ANVL_Hornet_F7A_Mk2",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"annunciators": { "pwr": "ANNUNCIATOR_STATE_NOMINAL", "qdrv": "ANNUNCIATOR_STATE_MINOR_FLASHING", "shld": "ANNUNCIATOR_STATE_OFF", "hit": "ANNUNCIATOR_STATE_NOMINAL" },
+				"power": { "powerplants": true, "engines": true, "shieldGenerators": false, "shieldEmitters": false }
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(qtSpool)
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	if !ds.Buttons["ship.quantum"].Active || !ds.Buttons["ship.quantum"].Transitioning || ds.Buttons["ship.quantum"].Tone != "warn" || ds.Buttons["ship.quantum"].Sub != "SPOOLED" {
+		t.Fatalf("expected pulsing warn SPOOLED on qdrv flashing, got %+v", ds.Buttons["ship.quantum"])
+	}
+
+	// 7. FleetYards slug normalization for ANVL_Hornet_F7A_Mk2 -> includes f7a-hornet-mk-ii
+	slugs, scID, terms := buildShipCandidates("ANVL_Hornet_F7A_Mk2_939204871240", "ANVL_Hornet_F7A_Mk2")
+	if scID != "anvl_hornet_f7a_mk2" {
+		t.Fatalf("unexpected scID: %q", scID)
+	}
+	foundSlug := false
+	for _, s := range slugs {
+		if s == "f7a-hornet-mk-ii" {
+			foundSlug = true
+			break
+		}
+	}
+	if !foundSlug {
+		t.Fatalf("expected f7a-hornet-mk-ii in slugs %v (terms=%v)", slugs, terms)
+	}
+}
+
+func TestMultiShipShieldFacesAndGroundVehicles(t *testing.T) {
+	tracker := NewDeckStateTracker("dry-run", DefaultKeyMap())
+
+	// 1. 2-face Fore/Aft shield (e.g. Cutlass / Zeus / C1 Spirit / Freelancer)
+	twoFace := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "DRAK_Cutlass_Black_123456789012",
+				"className": "DRAK_Cutlass_Black",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"health": 0.92,
+				"shields": { "level": 0.68, "faces": [0.95, 0.40] },
+				"masterMode": { "mode": "VEHICLE_MASTER_MODE_SCM", "spooled": false },
+				"power": { "powerplants": true, "engines": true, "shieldGenerators": true }
+			}
+		}
+	}`)
+	_, changed := tracker.UpdateTelemetry(twoFace)
+	if !changed {
+		t.Fatalf("expected initial Cutlass frame to mark dirty")
+	}
+	var ds DeckStateSnapshot
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	shld := ds.Tiles["tile.shields"]
+	if shld.Value != "68%" || shld.Sub != "F95 A40" || len(shld.Faces) != 4 || shld.Faces[0] != 95 || shld.Faces[2] != 40 {
+		t.Fatalf("expected 2-face shield F95 A40 with Faces[0]=95 Faces[2]=40, got %+v", shld)
+	}
+	if ds.ThemeID != "drake" {
+		t.Fatalf("expected drake theme, got %q", ds.ThemeID)
+	}
+
+	// Steady-state deduplication: identical frame must report changed == false (zero JSON re-marshal)
+	if msg, changed2 := tracker.UpdateTelemetry(twoFace); changed2 || msg != nil {
+		t.Fatalf("expected identical steady-state frame to skip commit, got changed=%v len=%d", changed2, len(msg))
+	}
+
+	// 2. 1-face bubble shield (e.g. light fighter / Origin 300i)
+	oneFace := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ORIG_300i_884422119900",
+				"className": "ORIG_300i",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"health": 1.0,
+				"shields": { "level": 0.85, "faces": [0.85] },
+				"masterMode": { "mode": "VEHICLE_MASTER_MODE_SCM", "spooled": false },
+				"power": { "powerplants": true, "engines": true, "shieldGenerators": true }
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(oneFace)
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	shld1 := ds.Tiles["tile.shields"]
+	if shld1.Value != "85%" || len(shld1.Faces) != 4 || shld1.Faces[0] != 85 || shld1.Faces[1] != 85 || shld1.Faces[2] != 85 || shld1.Faces[3] != 85 {
+		t.Fatalf("expected 1-face bubble shield [85,85,85,85], got %+v", shld1)
+	}
+
+	// 3. 4-face quadrant shield (e.g. Constellation / Hammerhead / 890 Jump)
+	fourFace := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "ORIG_890Jump_998877665544",
+				"className": "ORIG_890Jump",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"health": 1.0,
+				"shields": { "level": 0.75, "faces": [0.90, 0.80, 0.60, 0.70] },
+				"masterMode": { "mode": "VEHICLE_MASTER_MODE_SCM", "spooled": false },
+				"power": { "powerplants": true, "engines": true, "shieldGenerators": true }
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(fourFace)
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	shld4 := ds.Tiles["tile.shields"]
+	if len(shld4.Faces) != 4 || shld4.Faces[0] != 90 || shld4.Faces[1] != 80 || shld4.Faces[2] != 60 || shld4.Faces[3] != 70 {
+		t.Fatalf("expected 4-face quadrant shield [90,80,60,70], got %+v", shld4)
+	}
+
+	// 4. Ground / Gravlev vehicle (e.g. Tumbril Cyclone / Greycat ROC)
+	groundVeh := []byte(`{
+		"vehicle": {
+			"state": {
+				"name": "TMBL_Cyclone_556677889900",
+				"className": "TMBL_Cyclone",
+				"type": "VEHICLE_TYPE_GROUND",
+				"health": 1.0,
+				"power": { "powerplants": true, "engines": true },
+				"flight": {
+					"state": { "isLanded": false },
+					"instruments": { "speed": 28.0, "altitude": 45.0, "radarAltitude": 1.0, "hydrogenFuel": 0.88, "quantumFuel": 0 }
+				}
+			}
+		}
+	}`)
+	tracker.UpdateTelemetry(groundVeh)
+	_ = json.Unmarshal(tracker.SnapshotJSON(), &ds)
+	if ds.Tiles["tile.speed"].Extra != "GROUND" || !strings.HasPrefix(ds.Tiles["tile.speed"].Sub, "GROUND") {
+		t.Fatalf("expected GROUND mode on speed tile, got %+v", ds.Tiles["tile.speed"])
+	}
+	if ds.Tiles["tile.altitude"].Tone == "danger" || ds.Tiles["tile.altitude"].Sub != "GROUND" {
+		t.Fatalf("ground vehicle should not trigger red low-AGL crash warning, got %+v", ds.Tiles["tile.altitude"])
+	}
+	if ds.Tiles["tile.fuel"].Sub != "QT N/A" || ds.Buttons["ship.quantum"].Sub != "N/A" || ds.Buttons["ship.master_mode"].Sub != "N/A" {
+		t.Fatalf("expected N/A quantum/master_mode on ground vehicle, got fuel=%+v qt=%+v mm=%+v",
+			ds.Tiles["tile.fuel"], ds.Buttons["ship.quantum"], ds.Buttons["ship.master_mode"])
+	}
+
+	// 5. 3-digit ship model numbers must NOT be stripped as entity IDs
+	slugs300, scID300, _ := buildShipCandidates("ORIG_300i_939204871240", "ORIG_300i")
+	if scID300 != "orig_300i" || len(slugs300) == 0 || !strings.Contains(slugs300[0], "300i") {
+		t.Fatalf("3-digit ship model ORIG_300i was corrupted: scID=%q slugs=%v", scID300, slugs300)
+	}
+	slugs890, scID890, _ := buildShipCandidates("ORIG_890", "ORIG_890")
+	if scID890 != "orig_890" || len(slugs890) == 0 || !strings.Contains(slugs890[0], "890") {
+		t.Fatalf("3-digit ship model ORIG_890 was stripped as entity ID: scID=%q slugs=%v", scID890, slugs890)
+	}
+}
+
+func TestUEXTradeDemandCap(t *testing.T) {
+	uex := NewUEXClient("", "", t.TempDir())
+	uex.mu.Lock()
+	uex.entries = []CommodityPriceEntry{
+		{Commodity: "Gold", Code: "GOLD", Terminal: "SMCa-6", System: "Stanton", PriceBuy: 6000, SCUBuy: 500},
+		{Commodity: "Gold", Code: "GOLD", Terminal: "Small Outpost", System: "Stanton", PriceSell: 7500, SCUSell: 40},
+	}
+	uex.mu.Unlock()
+
+	routes := uex.FindTradeRoutes(TradeQuery{SCU: 200, Budget: 2000000, System: "stanton"})
+	if len(routes) != 1 {
+		t.Fatalf("expected 1 route, got %d", len(routes))
+	}
+	if routes[0].UnitsSCU != 40 {
+		t.Fatalf("expected UnitsSCU capped at terminal demand 40, got %d", routes[0].UnitsSCU)
+	}
+}
+
+func BenchmarkBroadcastTelemetrySteadyState(b *testing.B) {
+	km := DefaultKeyMap()
+	hub := NewHub("dry-run", km)
+	ops := NewOpsManager("", "", false, nil)
+	hub.AttachOps(ops)
+
+	frame := []byte(`{
+		"actor": {
+			"vitals": { "health": { "current": 100, "max": 100 }, "oxygen": { "current": 1, "max": 1 }, "heartRate": 62 },
+			"state": { "locomotion": "ACTOR_LOCOMOTION_STATE_SEATED", "crewRole": "ACTOR_CREW_ROLE_PILOT", "uecBalance": "7105547" }
+		},
+		"vehicle": {
+			"state": {
+				"name": "ANVL_Hornet_F7A_Mk2_939204871240",
+				"className": "ANVL_Hornet_F7A_Mk2",
+				"type": "VEHICLE_TYPE_SPACESHIP",
+				"annunciators": { "pwr": "ANNUNCIATOR_STATE_NOMINAL", "shld": "ANNUNCIATOR_STATE_NOMINAL", "qdrv": "ANNUNCIATOR_STATE_OFF", "hit": "ANNUNCIATOR_STATE_NOMINAL" },
+				"power": { "powerplants": true, "engines": true, "weapons": true, "shieldGenerators": true, "shieldEmitters": true },
+				"flight": {
+					"state": { "isLanded": false, "gear": "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED" },
+					"settings": { "ifcsCoupled": { "enabled": true, "active": true }, "ifcsCruiseMode": { "enabled": true, "active": false } },
+					"instruments": { "speed": 215.4, "heading": 261.2, "altitude": 1420, "radarAltitude": 840, "hydrogenFuel": 0.94, "quantumFuel": 0.88, "gMeter": { "current": 1.2, "max": 8.9 }, "boost": { "reserves": 1.0 } }
+				}
+			}
+		}
+	}`)
+
+	// Warm up steady state
+	hub.BroadcastTelemetry(frame)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		hub.BroadcastTelemetry(frame)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -710,20 +711,26 @@ func (m *OpsManager) runRefineryTicker(ctx context.Context) {
 			return
 		case <-ticker.C:
 			m.mu.Lock()
-			hasActiveOrReady := false
+			prevActive := m.state.RefineryActiveCount
+			prevReady := m.state.RefineryReadyCount
+			hasActive := false
 			for _, j := range m.state.RefineryJobs {
-				if !j.Completed {
-					hasActiveOrReady = true
+				if !j.Completed && !j.Ready {
+					hasActive = true
 					break
 				}
 			}
 			var snap OpsSnapshot
-			if hasActiveOrReady {
+			shouldNotify := false
+			if hasActive {
 				m.recomputeDerivedLocked(time.Now())
-				snap = cloneOpsSnapshot(m.state)
+				if m.state.RefineryActiveCount > 0 || m.state.RefineryActiveCount != prevActive || m.state.RefineryReadyCount != prevReady {
+					snap = cloneOpsSnapshot(m.state)
+					shouldNotify = true
+				}
 			}
 			m.mu.Unlock()
-			if hasActiveOrReady {
+			if shouldNotify {
 				m.notify(snap)
 			}
 		}
@@ -767,15 +774,20 @@ func (m *OpsManager) runLogTailer(ctx context.Context) {
 			return
 		}
 
-		// Detect new file or truncation (game restart)
+		// Detect new file, inode replacement, or truncation (game restart)
 		var inode uint64
-		if path != openedPath || st.Size() < offset {
+		if sys, ok := st.Sys().(*syscall.Stat_t); ok && sys != nil {
+			inode = sys.Ino
+		}
+		if path != openedPath || (lastInode != 0 && inode != 0 && inode != lastInode) || st.Size() < offset {
 			openedPath = path
 			offset = 0
 			lastInode = inode
 			log.Printf("Ops Tracker attached to Star Citizen Game.log: %s (%d bytes)", path, st.Size())
+		} else if st.Size() == offset && m.state.LogFound {
+			// Fast path: nothing appended since last poll — avoid open/seek/buffer allocations
+			return
 		}
-		_ = lastInode
 
 		f, err := os.Open(path)
 		if err != nil {
@@ -881,158 +893,193 @@ func (m *OpsManager) ParseLogLine(line string) bool {
 }
 
 func (m *OpsManager) parseLogLineLocked(line string) bool {
+	if len(line) < 10 {
+		return false
+	}
+	// Fast substring pre-filters avoid running 12 regexes on every uninteresting Game.log line.
+	hasBranch := strings.Contains(line, "Branch:") || strings.Contains(line, "branch:")
+	hasFileVer := strings.Contains(line, "FileVersion:") || strings.Contains(line, "fileversion:")
+	hasCharLogin := strings.Contains(line, "<AccountLoginCharacterStatus_Character>")
+	hasLegacyLogin := strings.Contains(line, "<Legacy login response>")
+	hasEndpoint := strings.Contains(line, ".cloudimperiumgames.com")
+	hasDeath := strings.Contains(line, "<Actor Death>")
+	hasVehDest := strings.Contains(line, "<Vehicle Destruction>")
+	hasLocInv := strings.Contains(line, "Inventory")
+	hasCarriage := strings.Contains(line, "Player entered carriage") || strings.Contains(line, "BuildingBlocksCallCarriage")
+	hasNotif := strings.Contains(line, "<SHUDEvent_OnNotification>")
+	hasJump := strings.Contains(line, "<Jump Drive Requesting State Change>")
+	if !(hasBranch || hasFileVer || hasCharLogin || hasLegacyLogin || hasEndpoint || hasDeath || hasVehDest || hasLocInv || hasCarriage || hasNotif || hasJump) {
+		return false
+	}
+
 	ts := time.Now().Format("15:04:05")
 	if tm := reLogTimestamp.FindStringSubmatch(line); len(tm) >= 3 {
 		ts = tm[2]
 	}
 
-	if sm := reLogBranch.FindStringSubmatch(line); len(sm) >= 2 {
-		if m.state.GameBranch != sm[1] {
-			m.state.GameBranch = sm[1]
-			return true
+	if hasBranch {
+		if sm := reLogBranch.FindStringSubmatch(line); len(sm) >= 2 {
+			if m.state.GameBranch != sm[1] {
+				m.state.GameBranch = sm[1]
+				return true
+			}
 		}
 	}
-	if sm := reLogFileVer.FindStringSubmatch(line); len(sm) >= 2 {
-		if m.state.GameVersion != sm[1] {
-			m.state.GameVersion = sm[1]
-			return true
+	if hasFileVer {
+		if sm := reLogFileVer.FindStringSubmatch(line); len(sm) >= 2 {
+			if m.state.GameVersion != sm[1] {
+				m.state.GameVersion = sm[1]
+				return true
+			}
 		}
 	}
-	if sm := reCharLogin.FindStringSubmatch(line); len(sm) >= 2 {
-		handle := strings.TrimSpace(sm[1])
-		if handle != "" && m.state.PilotHandle != handle {
-			m.state.PilotHandle = handle
-			m.appendEventLocked(OpsEvent{
-				Timestamp: ts,
-				Kind:      "system",
-				Title:     "Pilot Active: " + handle,
-				Detail:    strings.TrimSpace(m.state.GameBranch + " " + m.state.GameVersion),
-				Severity:  "info",
-			})
-			return true
+	if hasCharLogin {
+		if sm := reCharLogin.FindStringSubmatch(line); len(sm) >= 2 {
+			handle := strings.TrimSpace(sm[1])
+			if handle != "" && m.state.PilotHandle != handle {
+				m.state.PilotHandle = handle
+				m.appendEventLocked(OpsEvent{
+					Timestamp: ts,
+					Kind:      "system",
+					Title:     "Pilot Active: " + handle,
+					Detail:    strings.TrimSpace(m.state.GameBranch + " " + m.state.GameVersion),
+					Severity:  "info",
+				})
+				return true
+			}
 		}
 	}
-	if sm := reLegacyLogin.FindStringSubmatch(line); len(sm) >= 2 {
-		handle := strings.TrimSpace(sm[1])
-		if handle != "" && m.state.PilotHandle != handle {
-			m.state.PilotHandle = handle
-			m.appendEventLocked(OpsEvent{
-				Timestamp: ts,
-				Kind:      "system",
-				Title:     "User Login: " + handle,
-				Detail:    "CIG-net authenticated",
-				Severity:  "info",
-			})
-			return true
+	if hasLegacyLogin {
+		if sm := reLegacyLogin.FindStringSubmatch(line); len(sm) >= 2 {
+			handle := strings.TrimSpace(sm[1])
+			if handle != "" && m.state.PilotHandle != handle {
+				m.state.PilotHandle = handle
+				m.appendEventLocked(OpsEvent{
+					Timestamp: ts,
+					Kind:      "system",
+					Title:     "User Login: " + handle,
+					Detail:    "CIG-net authenticated",
+					Severity:  "info",
+				})
+				return true
+			}
 		}
 	}
-	if sm := reEndpointShard.FindStringSubmatch(line); len(sm) >= 2 {
-		shard := strings.ToUpper(sm[1])
-		if shard != "" && m.state.Shard == "" {
-			m.state.Shard = shard
-			return true
+	if hasEndpoint {
+		if sm := reEndpointShard.FindStringSubmatch(line); len(sm) >= 2 {
+			shard := strings.ToUpper(sm[1])
+			if shard != "" && m.state.Shard == "" {
+				m.state.Shard = shard
+				return true
+			}
 		}
 	}
 
 	// Actor Death (Kill / Death tracker)
-	if sm := reActorDeath.FindStringSubmatch(line); len(sm) >= 5 {
-		rawVictim := strings.TrimSpace(sm[1])
-		rawKiller := strings.TrimSpace(sm[3])
-		victim := cleanEntityHandle(rawVictim)
-		zone := prettifySCLocation(sm[2])
-		killer := cleanEntityHandle(rawKiller)
-		weapon := cleanWeaponName(sm[4])
-		pilot := strings.TrimSpace(m.state.PilotHandle)
+	if hasDeath {
+		if sm := reActorDeath.FindStringSubmatch(line); len(sm) >= 5 {
+			rawVictim := strings.TrimSpace(sm[1])
+			rawKiller := strings.TrimSpace(sm[3])
+			victim := cleanEntityHandle(rawVictim)
+			zone := prettifySCLocation(sm[2])
+			killer := cleanEntityHandle(rawKiller)
+			weapon := cleanWeaponName(sm[4])
+			pilot := strings.TrimSpace(m.state.PilotHandle)
 
-		if pilot != "" && strings.EqualFold(rawVictim, pilot) {
-			m.state.Deaths++
-			m.state.LastCombat = "DEATH: " + killer
+			if pilot != "" && strings.EqualFold(rawVictim, pilot) {
+				m.state.Deaths++
+				m.state.LastCombat = "DEATH: " + killer
+				m.appendEventLocked(OpsEvent{
+					Timestamp: ts,
+					Kind:      "death",
+					Title:     "Killed by " + killer,
+					Detail:    fmt.Sprintf("Weapon: %s · %s", weapon, zone),
+					Severity:  "danger",
+				})
+				return true
+			}
+			if pilot != "" && strings.EqualFold(rawKiller, pilot) {
+				m.state.Kills++
+				isPvP := !isLikelyNPC(rawVictim)
+				if isPvP {
+					m.state.PvPKills++
+				}
+				tag := "PvE"
+				if isPvP {
+					tag = "PvP"
+				}
+				m.state.LastCombat = fmt.Sprintf("%s KILL: %s", tag, victim)
+				m.appendEventLocked(OpsEvent{
+					Timestamp: ts,
+					Kind:      "kill",
+					Title:     fmt.Sprintf("%s Kill: %s", tag, victim),
+					Detail:    fmt.Sprintf("Using %s · %s", weapon, zone),
+					Severity:  "ok",
+				})
+				return true
+			}
+			// Nearby combat event
 			m.appendEventLocked(OpsEvent{
 				Timestamp: ts,
-				Kind:      "death",
-				Title:     "Killed by " + killer,
-				Detail:    fmt.Sprintf("Weapon: %s · %s", weapon, zone),
-				Severity:  "danger",
+				Kind:      "combat",
+				Title:     fmt.Sprintf("%s eliminated %s", killer, victim),
+				Detail:    fmt.Sprintf("%s · %s", weapon, zone),
+				Severity:  "warn",
 			})
 			return true
 		}
-		if pilot != "" && strings.EqualFold(rawKiller, pilot) {
-			m.state.Kills++
-			isPvP := !isLikelyNPC(rawVictim)
-			if isPvP {
-				m.state.PvPKills++
-			}
-			tag := "PvE"
-			if isPvP {
-				tag = "PvP"
-			}
-			m.state.LastCombat = fmt.Sprintf("%s KILL: %s", tag, victim)
-			m.appendEventLocked(OpsEvent{
-				Timestamp: ts,
-				Kind:      "kill",
-				Title:     fmt.Sprintf("%s Kill: %s", tag, victim),
-				Detail:    fmt.Sprintf("Using %s · %s", weapon, zone),
-				Severity:  "ok",
-			})
-			return true
-		}
-		// Nearby combat event
-		m.appendEventLocked(OpsEvent{
-			Timestamp: ts,
-			Kind:      "combat",
-			Title:     fmt.Sprintf("%s eliminated %s", killer, victim),
-			Detail:    fmt.Sprintf("%s · %s", weapon, zone),
-			Severity:  "warn",
-		})
-		return true
 	}
 
 	// Vehicle Destruction / Soft-Death
-	if sm := reVehDestroy.FindStringSubmatch(line); len(sm) >= 6 {
-		ship := cleanEntityHandle(sm[1])
-		zone := prettifySCLocation(sm[2])
-		toLvl, _ := strconv.Atoi(sm[4])
-		rawKiller := strings.TrimSpace(sm[5])
-		killer := cleanEntityHandle(rawKiller)
-		stage := "Destroyed"
-		if toLvl == 1 {
-			stage = "Soft-Death"
+	if hasVehDest {
+		if sm := reVehDestroy.FindStringSubmatch(line); len(sm) >= 6 {
+			ship := cleanEntityHandle(sm[1])
+			zone := prettifySCLocation(sm[2])
+			toLvl, _ := strconv.Atoi(sm[4])
+			rawKiller := strings.TrimSpace(sm[5])
+			killer := cleanEntityHandle(rawKiller)
+			stage := "Destroyed"
+			if toLvl == 1 {
+				stage = "Soft-Death"
+			}
+			pilot := strings.TrimSpace(m.state.PilotHandle)
+			sev := "warn"
+			if pilot != "" && strings.EqualFold(rawKiller, pilot) {
+				m.state.VehicleKills++
+				m.state.LastCombat = fmt.Sprintf("%s: %s", stage, ship)
+				sev = "ok"
+			}
+			m.appendEventLocked(OpsEvent{
+				Timestamp: ts,
+				Kind:      "vehicle",
+				Title:     fmt.Sprintf("%s: %s", stage, ship),
+				Detail:    fmt.Sprintf("By %s · %s", killer, zone),
+				Severity:  sev,
+			})
+			return true
 		}
-		pilot := strings.TrimSpace(m.state.PilotHandle)
-		sev := "warn"
-		if pilot != "" && strings.EqualFold(rawKiller, pilot) {
-			m.state.VehicleKills++
-			m.state.LastCombat = fmt.Sprintf("%s: %s", stage, ship)
-			sev = "ok"
-		}
-		m.appendEventLocked(OpsEvent{
-			Timestamp: ts,
-			Kind:      "vehicle",
-			Title:     fmt.Sprintf("%s: %s", stage, ship),
-			Detail:    fmt.Sprintf("By %s · %s", killer, zone),
-			Severity:  sev,
-		})
-		return true
 	}
 
 	// Location via Location Inventory Request
-	if sm := reReqLocInv.FindStringSubmatch(line); len(sm) >= 2 {
-		loc := prettifySCLocation(sm[1])
-		if loc != "" && loc != m.state.Location {
-			m.state.Location = loc
-			m.appendEventLocked(OpsEvent{
-				Timestamp: ts,
-				Kind:      "location",
-				Title:     "Location: " + loc,
-				Detail:    "Inventory zone " + sm[1],
-				Severity:  "info",
-			})
-			return true
+	if hasLocInv {
+		if sm := reReqLocInv.FindStringSubmatch(line); len(sm) >= 2 {
+			loc := prettifySCLocation(sm[1])
+			if loc != "" && loc != m.state.Location {
+				m.state.Location = loc
+				m.appendEventLocked(OpsEvent{
+					Timestamp: ts,
+					Kind:      "location",
+					Title:     "Location: " + loc,
+					Detail:    "Inventory zone " + sm[1],
+					Severity:  "info",
+				})
+				return true
+			}
 		}
 	}
 
 	// Location via Station Transport Manager (GrimHex, Area18, etc.)
-	if strings.Contains(line, "Player entered carriage") || strings.Contains(line, "BuildingBlocksCallCarriage") {
+	if hasCarriage {
 		if sm := reTransportLoc.FindStringSubmatch(line); len(sm) >= 2 {
 			loc := prettifySCLocation(sm[1])
 			if loc != "" && loc != m.state.Location {
@@ -1050,37 +1097,41 @@ func (m *OpsManager) parseLogLineLocked(line string) bool {
 	}
 
 	// HUD Notifications (Armistice, CrimeStat, Medical Bed, etc.)
-	if sm := reHudNotif.FindStringSubmatch(line); len(sm) >= 2 {
-		msg := strings.TrimSpace(strings.TrimSuffix(sm[1], ":"))
-		low := strings.ToLower(msg)
-		switch {
-		case strings.Contains(low, "entering armistice"):
-			m.state.Armistice = true
-			m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "zone", Title: "Entering Armistice Zone", Detail: m.state.Location, Severity: "info"})
-			return true
-		case strings.Contains(low, "leaving armistice"):
-			m.state.Armistice = false
-			m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "zone", Title: "Leaving Armistice Zone", Detail: "Weapons Free", Severity: "warn"})
-			return true
-		case strings.Contains(low, "crimestat") || strings.Contains(low, "trespass") || strings.Contains(low, "restricted"):
-			m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "zone", Title: msg, Detail: m.state.Location, Severity: "danger"})
-			return true
-		case strings.Contains(low, "medical bed"):
-			m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "system", Title: "Medical Bed Treatment", Detail: m.state.Location, Severity: "ok"})
-			return true
+	if hasNotif {
+		if sm := reHudNotif.FindStringSubmatch(line); len(sm) >= 2 {
+			msg := strings.TrimSpace(strings.TrimSuffix(sm[1], ":"))
+			low := strings.ToLower(msg)
+			switch {
+			case strings.Contains(low, "entering armistice"):
+				m.state.Armistice = true
+				m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "zone", Title: "Entering Armistice Zone", Detail: m.state.Location, Severity: "info"})
+				return true
+			case strings.Contains(low, "leaving armistice"):
+				m.state.Armistice = false
+				m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "zone", Title: "Leaving Armistice Zone", Detail: "Weapons Free", Severity: "warn"})
+				return true
+			case strings.Contains(low, "crimestat") || strings.Contains(low, "trespass") || strings.Contains(low, "restricted"):
+				m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "zone", Title: msg, Detail: m.state.Location, Severity: "danger"})
+				return true
+			case strings.Contains(low, "medical bed"):
+				m.appendEventLocked(OpsEvent{Timestamp: ts, Kind: "system", Title: "Medical Bed Treatment", Detail: m.state.Location, Severity: "ok"})
+				return true
+			}
 		}
 	}
 
 	// Jump Drive transition
-	if sm := reJumpDrive.FindStringSubmatch(line); len(sm) >= 2 {
-		m.appendEventLocked(OpsEvent{
-			Timestamp: ts,
-			Kind:      "zone",
-			Title:     "Jump Drive: " + sm[1],
-			Detail:    m.state.Location,
-			Severity:  "info",
-		})
-		return true
+	if hasJump {
+		if sm := reJumpDrive.FindStringSubmatch(line); len(sm) >= 2 {
+			m.appendEventLocked(OpsEvent{
+				Timestamp: ts,
+				Kind:      "zone",
+				Title:     "Jump Drive: " + sm[1],
+				Detail:    m.state.Location,
+				Severity:  "info",
+			})
+			return true
+		}
 	}
 
 	return false

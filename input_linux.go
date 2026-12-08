@@ -53,7 +53,8 @@ type InputInjector interface {
 // When /dev/uinput is unavailable or -input=dry-run is active, it degrades cleanly
 // to dry-run mode while keeping full modifier state tracking.
 type UnifiedInput struct {
-	mu           sync.Mutex
+	mu           sync.Mutex // guards file writes, heldKeys, rules, toggleState (never held across sleep)
+	triggerMu    sync.Mutex // serializes momentary/held Trigger() combos without blocking stick modifiers
 	file         *os.File
 	backendName  string
 	km           KeyMap
@@ -184,20 +185,32 @@ func (u *UnifiedInput) Trigger(action string) (string, error) {
 		hold = 60
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	u.triggerMu.Lock()
+	defer u.triggerMu.Unlock()
 
-	if u.file == nil {
+	u.mu.Lock()
+	hasFile := u.file != nil
+	u.mu.Unlock()
+	if !hasFile {
 		detail := fmt.Sprintf("dry-run [%s] (%dms)", strings.Join(bind.Keys, "+"), hold)
 		log.Printf("Touch Command RX: %s -> %s", action, detail)
 		return detail, nil
 	}
 
-	for _, code := range codes {
-		if err := u.emitLocked(uinputEvKey, code, 1); err != nil {
-			return "", err
+	pressKey := func(code uint16, val int32) error {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if u.file == nil {
+			return fmt.Errorf("uinput device closed")
 		}
-		if err := u.emitLocked(uinputEvSyn, uinputSyn, 0); err != nil {
+		if err := u.emitLocked(uinputEvKey, code, val); err != nil {
+			return err
+		}
+		return u.emitLocked(uinputEvSyn, uinputSyn, 0)
+	}
+
+	for _, code := range codes {
+		if err := pressKey(code, 1); err != nil {
 			return "", err
 		}
 		if len(codes) > 1 {
@@ -208,10 +221,7 @@ func (u *UnifiedInput) Trigger(action string) (string, error) {
 	time.Sleep(time.Duration(hold) * time.Millisecond)
 
 	for i := len(codes) - 1; i >= 0; i-- {
-		if err := u.emitLocked(uinputEvKey, codes[i], 0); err != nil {
-			return "", err
-		}
-		if err := u.emitLocked(uinputEvSyn, uinputSyn, 0); err != nil {
+		if err := pressKey(codes[i], 0); err != nil {
 			return "", err
 		}
 		if len(codes) > 1 {
