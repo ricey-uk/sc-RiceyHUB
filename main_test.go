@@ -947,6 +947,125 @@ func TestRadarSignatureDecoderAndShipSpecAutoSCU(t *testing.T) {
 	}
 }
 
+func TestCockpitAudioGPWSAndAlerts(t *testing.T) {
+	// 1. Verify built-in PCM WAV synthesizer produces valid RIFF/WAVE bytes
+	for _, kind := range []string{"gpws_pip", "touchdown", "caution", "warning", "quantum", "ops"} {
+		wav := synthesizeAvionicsTone(kind)
+		if len(wav) < 100 || string(wav[0:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
+			t.Fatalf("invalid synthesized WAV for %q: len=%d", kind, len(wav))
+		}
+	}
+
+	tmp := t.TempDir()
+	audio := NewCockpitAudio(filepath.Join(tmp, "audio.local.json"), filepath.Join(tmp, "cache"), filepath.Join(tmp, "sounds"), "", true, true)
+
+	makeShipFrame := func(agl, vsi float64, landed bool, gear string, qtSpooled bool, mislAnn string) map[string]any {
+		return map[string]any{
+			"vehicle": map[string]any{
+				"state": map[string]any{
+					"name":      "ANVL_Hornet_F7A_Mk2_939204871240",
+					"className": "ANVL_Hornet_F7A_Mk2",
+					"type":      "VEHICLE_TYPE_SPACESHIP",
+					"power":     map[string]any{"powerplants": true, "engines": true, "shieldGenerators": true},
+					"annunciators": map[string]any{
+						"misl": mislAnn,
+						"qdrv": "ANNUNCIATOR_STATE_NOMINAL",
+					},
+					"masterMode": map[string]any{"mode": "VEHICLE_MASTER_MODE_SCM", "spooled": qtSpooled},
+					"flight": map[string]any{
+						"state": map[string]any{"isLanded": landed, "gear": gear},
+						"instruments": map[string]any{
+							"radarAltitude":          agl,
+							"verticalSpeedIndicator": vsi,
+							"hydrogenFuel":           0.85,
+						},
+					},
+				},
+			},
+		}
+	}
+
+	// Arm GPWS at 520m airborne -> descend across 500m -> check gpws_500 fires once
+	audio.ProcessTelemetryMap(makeShipFrame(520, -5, false, "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED", false, "ANNUNCIATOR_STATE_NOMINAL"))
+	audio.ProcessTelemetryMap(makeShipFrame(490, -5, false, "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED", false, "ANNUNCIATOR_STATE_NOMINAL"))
+	// Descend below 120m with gear retracted -> check_gear + gpws_100
+	audio.ProcessTelemetryMap(makeShipFrame(115, -4, false, "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED", false, "ANNUNCIATOR_STATE_NOMINAL"))
+	audio.ProcessTelemetryMap(makeShipFrame(95, -4, false, "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED", false, "ANNUNCIATOR_STATE_NOMINAL"))
+	// Extreme sink rate -> pull_up
+	audio.ProcessTelemetryMap(makeShipFrame(80, -40, false, "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED", false, "ANNUNCIATOR_STATE_NOMINAL"))
+	// Quantum spooled + Missile alert + Touchdown
+	audio.ProcessTelemetryMap(makeShipFrame(0, 0, true, "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED", true, "ANNUNCIATOR_STATE_MAJOR_FLASHING"))
+
+	// Refinery ready transition
+	audio.ProcessOps(OpsSnapshot{RefineryReadyCount: 0})
+	audio.ProcessOps(OpsSnapshot{RefineryReadyCount: 1})
+
+	audio.mu.Lock()
+	logJoined := strings.Join(audio.recentLog, "|")
+	audio.mu.Unlock()
+
+	for _, want := range []string{"gpws_500:", "check_gear:", "gpws_100:", "pull_up:", "touchdown:", "quantum_spooled:", "missile_alert:", "refinery_ready:"} {
+		if !strings.Contains(logJoined, want) {
+			t.Fatalf("expected callout %q in log %q", want, logJoined)
+		}
+	}
+
+	// Ground vehicle must NOT trigger GPWS
+	audio.mu.Lock()
+	audio.recentLog = nil
+	audio.mu.Unlock()
+	groundFrame := map[string]any{
+		"vehicle": map[string]any{
+			"state": map[string]any{
+				"name":  "TMBL_Cyclone_112233",
+				"type":  "VEHICLE_TYPE_GROUND",
+				"power": map[string]any{"powerplants": true, "engines": true},
+				"flight": map[string]any{
+					"state":       map[string]any{"isLanded": false},
+					"instruments": map[string]any{"radarAltitude": 15.0, "verticalSpeedIndicator": -20.0},
+				},
+			},
+		},
+	}
+	audio.ProcessTelemetryMap(groundFrame)
+	audio.mu.Lock()
+	groundLog := append([]string(nil), audio.recentLog...)
+	audio.mu.Unlock()
+	if len(groundLog) != 0 {
+		t.Fatalf("ground vehicle triggered unexpected GPWS callouts: %v", groundLog)
+	}
+
+	// HTTP /api/audio/status, /api/audio/config, /api/audio/test
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	km := DefaultKeyMap()
+	u, _ := NewUnifiedInput("dry-run", true, km)
+	defer u.Close()
+	hub := NewHub(u.BackendName(), km)
+	ops := NewOpsManager("", filepath.Join(tmp, "ref.json"), false, nil)
+	mux := newAppMux(ctx, AppDeps{
+		Hub:      hub,
+		Injector: u,
+		Store:    NewProfileStore(filepath.Join(tmp, "hosas.json"), u),
+		Ops:      ops,
+		UEX:      NewUEXClient("", "", tmp),
+		Audio:    audio,
+		CacheDir: tmp,
+	})
+
+	rrCfg := httptest.NewRecorder()
+	mux.ServeHTTP(rrCfg, httptest.NewRequest(http.MethodPost, "/api/audio/config", bytes.NewBufferString(`{"enabled":true,"volume":0.6,"gpws":true,"warnings":true,"ops":false}`)))
+	if rrCfg.Code != http.StatusOK || !strings.Contains(rrCfg.Body.String(), `"volume":0.6`) {
+		t.Fatalf("/api/audio/config failed: %d %s", rrCfg.Code, rrCfg.Body.String())
+	}
+
+	rrTest := httptest.NewRecorder()
+	mux.ServeHTTP(rrTest, httptest.NewRequest(http.MethodPost, "/api/audio/test", bytes.NewBufferString(`{"kind":"500"}`)))
+	if rrTest.Code != http.StatusOK || !strings.Contains(rrTest.Body.String(), "GPWS 500m") {
+		t.Fatalf("/api/audio/test failed: %d %s", rrTest.Code, rrTest.Body.String())
+	}
+}
+
 func BenchmarkBroadcastTelemetrySteadyState(b *testing.B) {
 	km := DefaultKeyMap()
 	hub := NewHub("dry-run", km)

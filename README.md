@@ -1,22 +1,52 @@
 # SC-RiceyHUB — Unified Linux Star Citizen Cockpit Suite
 
-**SC-RiceyHUB** is a single-binary Linux companion cockpit suite for **Star Citizen (4.10 LIVE & 5.0 PTU)** combining a live Glass-Cockpit MFD, Dual VKB Gladiator NXT EVO HOSAS Configurator, live `Game.log` Ops & Refinery Timer Tracker, UEX Corp 2.0 Commodity/Trade Route Finder, Native KDE Plasma Wayland In-Game Overlay, and Elgato Stream Deck MK.2 (StreamController 1.5+) integration.
+**SC-RiceyHUB** is a single-binary, Linux-native companion cockpit suite for **Star Citizen (4.10 LIVE & 5.0 PTU)**. It unites a left-hand ergonomic **Glass-Cockpit MFD**, **Desktop GPWS Voice & Avionics Audio**, **Mining/Salvage RS Signature Decoder**, **Auto-SCU UEX 2.0 Trade Route Finder**, **Live `Game.log` Ops & Refinery Timers**, **Dual VKB Gladiator NXT EVO HOSAS Studio**, a **Native KDE Plasma Wayland In-Game Overlay**, and an **Elgato Stream Deck MK.2 (StreamController 1.5+)** plugin into one lightweight Go server.
 
 ![SC-RiceyHUB Glass-Cockpit MFD](docs/screenshots/hub-mfd.png)
 
 ---
 
-## Highlights & Modules
+## Key Features
 
-| Module | What It Does |
-|---|---|
-| **Glass-Cockpit MFD** (`/mfd.html`) | Live Star Citizen 4.10/5.0 gRPC PFD, 4-quadrant shields, EICAS, radar, vitals, 17 auto-detecting manufacturer themes, FleetYards ship silhouettes, and touch commands. |
-| **VKB HOSAS Studio** (`/joy.html`) | Dual VKB Gladiator NXT EVO SCG Premium (Left Omni Throttle + Right Stick) visual mapper, live Linux `/dev/input/event*` monitor, guided **Verify Physical Buttons** wizard, Star Citizen `layout_*_exported.xml` import/export, response curve editor, and printable Cheat Sheet. |
-| **Unified `/dev/uinput` Virtual Keyboard** | A single kernel-level virtual keyboard serving **both** MFD/Stream Deck keystrokes and VKB Pinky Shift (`D1 → Right Alt`) held/toggled modifiers — works natively on Wayland and inside Wine/Proton with zero `xdotool`/`ydotool` dependencies. |
-| **Ops, `Game.log` & Refinery Timers** (`/ops.html`) | Auto-discovers and live-tails Star Citizen's `Game.log` (pilot handle, shard, location, armistice zone, PvP/PvE kills, deaths, ship soft-deaths), fuses gRPC `uecBalance` into live session aUEC/hr + sparkline, tracks persistent Refinery Work-Order countdowns with `READY!` alerts, and includes a Mining & Salvage payout calculator. |
-| **UEX Corp 2.0 Trade Finder** (`/ops.html`) | Live syncs 2,500+ UEX Corp 2.0 terminal quotes (with local cache + offline SC 4.x fallback) and ranks top buy→sell hauling runs by ship SCU, budget, star system (`Stanton` / `Pyro` / `All`), and optional Vice/Illegal filter. |
-| **KDE Plasma Wayland Overlay** (`overlay/sc-ricey-overlay.py`) | Native GTK4 + WebKitGTK 6.0 + `Gtk4LayerShell` (`Layer.OVERLAY`) HUD floating directly above Borderless Star Citizen: **Mini-HUD** (100% click-through top bar) + **Expanded Drawer** (interactive VKB Cheat Sheet with live stick highlights, Refinery timers, Ops feed, and UEX top routes). |
-| **Stream Deck MK.2 Plugin** (`streamcontroller/uk_ricey_SCRiceyHUB/`) | Zero-dependency StreamController 1.5+ plugin with live manufacturer-themed switches, telemetry gauges, **Session aUEC**, **Combat K/D**, **Refinery Countdown / READY!**, and **Toggle Overlay**, plus 3 starter 15-key pages. |
+### Glass-Cockpit MFD (`/mfd.html`)
+- **Live 4.10 LIVE & 5.0 PTU gRPC Telemetry:** Connects directly to Star Citizen's local gRPC feed (`127.0.0.1:2942`) using an embedded `.proto` schema (plus optional `-reflect` server discovery and native 5.0 `TriggerGameAction` support).
+- **Left-Hand Ergonomic Switchboard (with 1-Tap L/R Flip):** Designed for a touchscreen Chromebook/tablet behind your keyboard — Cockpit Switchboard & MFD tabs sit on the **left** above your left hand, with an unobstructed **Primary Flight Display (PFD)** and glareshield annunciators on the **right**. Includes a persistent `⇄ L-HAND / R-HAND` toggle (`?hand=left|right`).
+- **Bottom-Up Reach Hierarchy:** Urgent combat & navigation switches (`DECOY`, `PING`, `SCM MODE`, `QUANTUM`) sit along the bottom edge closest to your fingertips, `FLIGHT CONTROL` (`GEAR`, `VTOL`, `COUPLED`, `CRUISE`) in the lower-mid row, `UTILITY & ACCESS` above, and critical `POWER & ARMAMENT` safely along the top edge to prevent accidental taps.
+- **Multi-Ship & Multi-Vehicle Support:** Handles **1-face bubble**, **2-face Fore/Aft**, and **4-face quadrant** shield layouts; recognizes **Ground**, **Gravlev**, and **Boat** vehicles cleanly; latches SC 4.10 engines-off fuel/G-max quirks; displays a **3-state Quantum button** (`OFF` → `READY` → pulsing `SPOOLED`) and **SCM/NAV Master Mode** indicator; and auto-switches between **17 manufacturer themes** with cached top-down **FleetYards** ship silhouettes.
+- **Auto-Page Context Switching (`AUTO`):** Automatically switches the MFD to **`VITALS & ENV`** when you exit your ship on foot or EVA, and snaps back to **`FLIGHT`** when you sit back in the pilot seat.
+
+### Linux Desktop GPWS Voice & Avionics Audio (`audio.go`)
+- **Works Directly on Your Linux Desktop:** Plays through **PipeWire (`pw-play`)**, PulseAudio (`paplay`), or ALSA (`aplay`) straight to your gaming headset — even when your Chromebook or second screen is turned off.
+- **GPWS Approach & Landing Callouts:** Edge-triggered Radar AGL descent countdown (**500, 300, 200, 100, 50, 30, 20, 10 m**), **`CHECK GEAR`**, **`SINK RATE`**, **`PULL UP!`**, and **`TOUCHDOWN`** (automatically suppressed on ground/gravlev vehicles).
+- **Combat, System & Ops Alerts:** State-transition callouts for **`QUANTUM SPOOLED`**, **`MISSILE ALERT`**, **`SHIELDS CRITICAL`**, **`HULL CRITICAL`**, **`HYDROGEN FUEL LOW`**, **`OXYGEN LOW`**, **`OVER G`**, **`REFINERY ORDER READY`**, and **Armistice Zone** transitions.
+- **Layered Audio Backends:**
+  1. Custom `.wav`/`.ogg`/`.mp3` sound pack overrides in `./sounds/`
+  2. **Piper** offline neural TTS (auto-discovers `.onnx` voice models in `./voices/` or `~/.local/share/piper/`, caching synthesized clips in `audio-cache/`)
+  3. **`espeak-ng` / `espeak` / `spd-say`** offline fallback
+  4. **Built-in pure-Go PCM WAV synthesizer** (authentic avionics chimes, caution tones, and klaxons with zero external dependencies)
+- **Live Controls & Test Bench:** Toggle categories, adjust desktop volume, enable optional local Chromebook tactile tap clicks, and preview any callout via the **`AUDIO`** popover in the MFD header.
+
+### Mining & Salvage RS Signature Decoder + Auto-SCU Trade Sync (`scanner.go`, `ships.go`, `uex.go`)
+- **Touchscreen RS Ping Decoder:** Chromebook-friendly numpad & preset chips in **OPS & TRADE → MINING & SALVAGE** (plus a quick inline decoder inside the Wayland Overlay drawer). Decodes exact multiples (1×–30×) and near-matches across:
+  - **Salvage Panels** (`2000` base — RMC hull panels)
+  - **ROC / Hand Gemstones** (`620` base — Hadanite/Aphorite/Dolivine/Janalite)
+  - **SC 4.x Ores** (`3170` Quantainium, `3185` Stileron, `3200` Savrilium, `3370` Ouratite, `3385` Riccite, `3540` Beryl, `3555` Taranite, `3570` Borase, `3585` Gold, `3600` Bexalite, `3825` Laranite)
+  - **Space Asteroids** (`1700`–`1900` C/S/P/M/Q/E-Type) & **Planetary Deposits** (`1730`–`1950` Shale/Felsic/Obsidian/Quartzite/Granite/Igneous)
+  - Enriches every match with live **UEX Corp 2.0** sell prices, estimated cluster SCU/aUEC, and one-tap **`→ Calc`** transfer to the Payout Calculator.
+- **Auto-SCU & Live Wallet Trade Sync:** Automatically resolves your currently piloted ship's cargo/ore/salvage capacity (instant built-in SC 4.x database + cached **FleetYards** API fallback) and syncs it to both the **UEX Trade Route Finder** and the **Wayland Overlay**, with a one-tap **`Use Wallet`** budget button and terminal demand capping.
+
+### Ops Console, `Game.log` Tailer & Refinery Timers (`ops.go`)
+- Auto-discovers and live-tails Star Citizen's `Game.log` (with inode rotation detection) to track pilot handle, server shard, location, armistice status, PvP/PvE kills, deaths, and vehicle destructions.
+- Fuses live gRPC `uecBalance` into session aUEC delta, **aUEC/hr**, and an interactive sparkline.
+- Tracks persistent **Refinery Work-Order countdowns** (`data/refinery.local.json`) with pulsing **`READY!`** alerts mirrored across the Hub header, Wayland Overlay, Desktop Audio, and Stream Deck MK.2.
+
+### Dual VKB Gladiator NXT EVO HOSAS Studio & Unified `/dev/uinput` (`joy_*.go`, `input_linux.go`)
+- Visual dual-stick configurator for **VKB Gladiator NXT EVO SCG Premium** (Left Omni Throttle + Right Stick) with live Linux `/dev/input/event*` button/axis monitor, guided **Verify Physical Buttons** wizard, Star Citizen `layout_*_exported.xml` import/export, response curve editor, and printable Cheat Sheet.
+- **Unified Kernel `/dev/uinput` Virtual Keyboard:** Drives both MFD/Stream Deck keystrokes and VKB Pinky Shift (`D1 → Right Alt`) held/toggled modifiers with lock-separated low-latency modifier handling — works natively on Wayland and inside Wine/Proton with zero `xdotool`/`ydotool` dependencies.
+
+### Native KDE Plasma Wayland Overlay & Stream Deck MK.2
+- **KDE Plasma Wayland Overlay** (`overlay/sc-ricey-overlay.py`): Native GTK4 + WebKitGTK 6.0 + `Gtk4LayerShell` (`Layer.OVERLAY`) floating directly above Borderless Star Citizen — click-through **Mini-HUD** top bar + interactive **Expanded Drawer** (live VKB HOSAS Cheat Sheet, Refinery Timers, `Game.log` Feed, Quick RS Decoder, and Auto-SCU UEX Top Routes).
+- **Elgato Stream Deck MK.2 Plugin** (`streamcontroller/uk_ricey_SCRiceyHUB/`): Zero-dependency StreamController 1.5+ plugin with manufacturer-themed switches, 4-quadrant shields, speed/fuel/altitude/G-force/vitals gauges, **Session aUEC**, **Combat K/D**, **Refinery Countdown**, **Toggle Overlay**, and 3 ready-to-use 15-key pages.
 
 ---
 
@@ -40,37 +70,45 @@
 
 ### 1. Build & Run
 
+Requires **Go 1.24+** (`sudo pacman -S go` on Arch/CachyOS).
+
 ```bash
 go build -ldflags="-s -w" -o sc-riceyhub .
 
 # Try everything without Star Citizen running (10 Hz mock telemetry + simulated Ops/Refinery):
 ./sc-riceyhub -mock
 
-# Live Star Citizen mode (gRPC 127.0.0.1:2942 + Game.log tailer + VKB sticks):
+# Live Star Citizen mode (gRPC 127.0.0.1:2942 + Game.log tailer + VKB sticks + Desktop Audio):
 ./sc-riceyhub
 
-# Live mode + auto-launch the native KDE Plasma Wayland in-game overlay:
-./sc-riceyhub -overlay
+# Live mode + auto-launch the native KDE Plasma Wayland in-game overlay on a specific monitor:
+./sc-riceyhub -overlay -overlay-monitor DP-1
 ```
 
 Open **`http://127.0.0.1:8080`** locally, or **`http://<LAN-IP>:8080`** on a Chromebook/tablet.
 
-### 2. Native KDE Plasma Wayland In-Game Overlay (Arch / CachyOS)
+### 2. Desktop GPWS Voice Setup (Optional)
 
-Install `gtk4-layer-shell` so KWin composites the transparent HUD on `Layer.OVERLAY` above Borderless Star Citizen with full click-through in Mini-HUD mode:
+Built-in synthesized avionics chimes and klaxons work out of the box on any PipeWire/PulseAudio desktop (`pw-play` / `paplay`). To enable **spoken GPWS voice callouts**:
+
+- **Option A — Neural Ship-Computer Voice (Recommended):** Install `piper` / `piper-tts` and drop any Piper `.onnx` + `.onnx.json` voice model (e.g. `en_GB-alan-low.onnx` or `en_GB-alba-medium.onnx`) into `./voices/` (or pass `-voice-model /path/to/voice.onnx`).
+- **Option B — Instant Offline TTS:** `sudo pacman -S espeak-ng`
+- **Option C — Custom Sound Pack:** Drop `.wav` / `.ogg` / `.mp3` clips into `./sounds/` named by callout ID (e.g. `gpws_500.wav`, `check_gear.wav`, `sink_rate.wav`, `pull_up.wav`, `quantum_spooled.wav`, `missile_alert.wav`, `refinery_ready.wav`).
+
+### 3. Native KDE Plasma Wayland In-Game Overlay (Arch / CachyOS)
 
 ```bash
 sudo pacman -S gtk4 webkitgtk-6.0 python-gobject gtk4-layer-shell
 ```
 
-Run automatically with `./sc-riceyhub -overlay` (or separately via `python3 overlay/sc-ricey-overlay.py --url http://127.0.0.1:8080`). On multi-monitor setups, the overlay pins to your primary `(0,0)` display by default, or pass `-overlay-monitor DP-2` / `--monitor DP-2`.
+Run automatically with `./sc-riceyhub -overlay` (or standalone via `python3 overlay/sc-ricey-overlay.py --url http://127.0.0.1:8080 --monitor DP-1`).
 
-Cycle **`MINI HUD` (click-through) → `DRAWER` (interactive Cheat Sheet / Refinery / UEX) → `HIDDEN`** using:
+Cycle **`MINI HUD` (click-through) → `DRAWER` (interactive) → `HIDDEN`** via:
 - Your **Stream Deck MK.2** (`OVERLAY` key)
 - The **HUD** button in the SC-RiceyHUB top bar
 - **`Esc`** while the Expanded Drawer is open
 
-### 3. Stream Deck MK.2 (StreamController 1.5+) Setup
+### 4. Stream Deck MK.2 (StreamController 1.5+) Setup
 
 ```bash
 ./streamcontroller/install.sh
@@ -81,15 +119,17 @@ Restart StreamController and select one of the three included 15-key pages:
 - **SC-RiceyHUB Systems** — Altitude, G-Force, Vitals, MISL/HIT lamps, Lights/Doors/Countermeasures/IFCS
 - **SC-RiceyHUB Ops** — **Session aUEC**, **Combat K/D**, **Refinery Countdown**, Master Annunciator, **Toggle Overlay**, and quick ship switches
 
-### 4. Linux Permissions (`/dev/uinput` & VKB Sticks)
+### 5. Linux Permissions (`/dev/uinput` & VKB Sticks)
 
-For live virtual keyboard keystrokes and `/dev/input/event*` VKB monitoring without `sudo`, ensure your user is in the `input` group with udev write access to `/dev/uinput`:
+For live virtual keyboard keystrokes and `/dev/input/event*` VKB monitoring without `sudo`:
 
 ```bash
 sudo usermod -aG input "$USER"
 echo 'KERNEL=="uinput", GROUP="input", MODE="0660"' | sudo tee /etc/udev/rules.d/99-uinput.rules
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
+
+*(Log out and back in after adding yourself to the `input` group.)*
 
 ---
 
@@ -99,8 +139,13 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 |---|---|---|
 | `-listen` | `0.0.0.0:8080` | HTTP & WebSocket server bind address |
 | `-target` | `127.0.0.1:2942` | Star Citizen gRPC telemetry endpoint |
+| `-proto` | *(embedded)* | Optional path to a custom `sc_telemetry_v1.proto` file |
+| `-reflect` | `false` | Use gRPC server reflection instead of embedded `.proto` |
 | `-mock` | `false` | Full 6-frame simulated telemetry + mock Ops/Refinery data |
 | `-input` | `auto` | Unified `/dev/uinput` backend (`auto`, `uinput`, `dry-run`) |
+| `-audio` | `true` | Enable Linux desktop GPWS voice & cockpit audio alerts |
+| `-voice-model` | *(auto-detect)* | Optional path to a Piper `.onnx` neural voice model |
+| `-audio-cache` | `audio-cache` | Directory for cached synthesized tones and TTS callouts |
 | `-gamelog` | *(auto-detect)* | Explicit path to Star Citizen `Game.log` |
 | `-profile` | `data/hosas.local.json` | Saved VKB HOSAS profile JSON |
 | `-refinery` | `data/refinery.local.json` | Persistent refinery work orders JSON |
@@ -108,6 +153,42 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 | `-overlay` | `false` | Auto-launch `overlay/sc-ricey-overlay.py` |
 | `-overlay-monitor` | *(primary)* | Wayland monitor connector for the overlay (e.g. `DP-1`, `DP-2`) |
 
+---
+
+## Testing & Verification
+
+```bash
+go vet ./...
+go test -race -v ./...
+go test -bench=BenchmarkBroadcastTelemetry -benchmem ./...
+```
+
+---
+
+## Contributors & Acknowledgements
+
+### Maintainer
+- **[@ricey-uk](https://github.com/ricey-uk)** — Creator & primary maintainer
+
+Contributions, bug reports, ship profile additions, and pull requests are welcome! Please open an issue or PR on [GitHub](https://github.com/ricey-uk/sc-RiceyHUB).
+
+### Community APIs & Inspiration
+- **[FleetYards.net](https://fleetyards.net/)** — Public ship silhouettes & vessel specifications API
+- **[UEX Corp](https://uexcorp.space/)** — Live Star Citizen 2.0 commodity & terminal pricing API
+- **[StreamController](https://github.com/StreamController/StreamController)** — Open-source Linux Elgato Stream Deck host
+- **[Piper TTS](https://github.com/rhasspy/piper)** — Fast, local offline neural text-to-speech
+- **Star Citizen Linux Users Group (LUG)** & community telemetry projects (such as `pinadesignjp/sc-telemetry`, `SCLogMate`, `StarLogs`, and `ScanCompanion`) for sharing ideas and ecosystem knowledge.
+
+---
+
+## Disclaimers
+
+- **Unofficial Community Project:** SC-RiceyHUB is an independent, fan-made Star Citizen community tool and is **not** affiliated with, endorsed by, or sponsored by **Cloud Imperium Games (CIG)** or **Roberts Space Industries (RSI)**. *Star Citizen*, ship names, manufacturer names, and related marks are trademarks or registered trademarks of Cloud Imperium Rights LLC / Cloud Imperium Rights Ltd.
+- **Anti-Cheat (EAC) Safety:** SC-RiceyHUB does **not** read, hook, patch, or inject into Star Citizen's process memory or game files. It interacts strictly through sanctioned out-of-process interfaces: Star Citizen's local gRPC telemetry stream (`127.0.0.1:2942`), read-only tailing of plaintext `Game.log`, and standard Linux `evdev`/`uinput` input events. Use of any third-party companion software remains at your own discretion.
+- **No Warranty:** This software is provided **"AS IS"**, without warranty of any kind, under the terms of the GNU General Public License v3.0. Telemetry fields, ship cargo capacities, and radar signature values may change between Star Citizen Alpha/PTU patches.
+
+---
+
 ## License
 
-GPL-3.0 — see [LICENSE](LICENSE).
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) for full details.

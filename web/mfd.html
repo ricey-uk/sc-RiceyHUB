@@ -1610,6 +1610,44 @@
       user-select: text;
       -webkit-user-select: text;
     }
+
+    #audioPopover {
+      display: none;
+      position: fixed;
+      top: 50px;
+      right: 12px;
+      width: min(360px, calc(100vw - 24px));
+      background: var(--bg-void);
+      border: 1px solid var(--primary);
+      box-shadow: 0 12px 32px oklch(0% 0 0 / 0.85);
+      z-index: 60;
+      padding: 12px 14px;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 0.72rem;
+    }
+    #audioPopover.open { display: flex; }
+    .audio-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .audio-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .audio-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-main); font-weight: 700; font-size: 0.68rem; }
+    .audio-tests { display: flex; flex-wrap: wrap; gap: 5px; }
+    .auto-page-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 0.62rem;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      padding: 4px 8px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .auto-page-btn.active {
+      border-color: var(--ok);
+      color: var(--ok);
+      background: color-mix(in oklch, var(--ok) 14%, transparent);
+    }
   </style>
 </head>
 <body class="initial-paint">
@@ -1650,10 +1688,47 @@
     </div>
 
     <div class="status-group">
+      <button id="audioPill" class="pill primary clickable" onclick="toggleAudioPopover()" title="Desktop GPWS voice &amp; cockpit audio settings">AUDIO: ON</button>
       <span id="pktRate" style="color: var(--text-muted);">0 PKT/S</span>
       <div id="inputPill" class="pill muted">INPUT: --</div>
       <div id="connPill" class="pill">OFFLINE</div>
     </div>
+  </div>
+
+  <!-- Desktop GPWS Voice & Avionics Audio Popover -->
+  <div id="audioPopover">
+    <div class="audio-row" style="border-bottom:1px solid var(--border); padding-bottom:6px;">
+      <strong style="color:var(--primary); letter-spacing:1.2px;">DESKTOP GPWS &amp; COCKPIT AUDIO</strong>
+      <button class="btn-mini" onclick="toggleAudioPopover()">CLOSE</button>
+    </div>
+    <div class="audio-row">
+      <span id="audioBackendInfo" style="color:var(--text-muted); font-size:0.65rem;">Checking desktop audio...</span>
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:800;">
+        <input type="checkbox" id="audioEnabledChk" checked onchange="saveDesktopAudio()" /> ENABLED
+      </label>
+    </div>
+    <div class="audio-row">
+      <span style="color:var(--text-muted); font-weight:700;">DESKTOP VOLUME</span>
+      <input type="range" id="audioVolRange" min="0" max="100" value="85" style="flex:1; accent-color:var(--primary);" oninput="document.getElementById('audioVolVal').textContent=this.value+'%'" onchange="saveDesktopAudio()" />
+      <span id="audioVolVal" style="width:34px; text-align:right; font-weight:800;">85%</span>
+    </div>
+    <div class="audio-checks">
+      <label><input type="checkbox" id="audioGpwsChk" checked onchange="saveDesktopAudio()" /> GPWS Approach</label>
+      <label><input type="checkbox" id="audioWarnChk" checked onchange="saveDesktopAudio()" /> Combat &amp; Alerts</label>
+      <label><input type="checkbox" id="audioOpsChk" checked onchange="saveDesktopAudio()" /> Refinery &amp; Ops</label>
+      <label><input type="checkbox" id="audioClicksChk" checked onchange="toggleLocalClicks(this.checked)" /> Tap Clicks (Local)</label>
+    </div>
+    <div style="color:var(--text-muted); font-size:0.62rem; letter-spacing:1px; font-weight:800;">TEST DESKTOP CALLOUTS</div>
+    <div class="audio-tests">
+      <button class="btn-mini" onclick="testDesktopAudio('500')">500m</button>
+      <button class="btn-mini" onclick="testDesktopAudio('gear')">CHECK GEAR</button>
+      <button class="btn-mini" onclick="testDesktopAudio('sink')">SINK RATE</button>
+      <button class="btn-mini" onclick="testDesktopAudio('pull_up')">PULL UP</button>
+      <button class="btn-mini" onclick="testDesktopAudio('quantum')">QT SPOOLED</button>
+      <button class="btn-mini" onclick="testDesktopAudio('missile')">MISSILE</button>
+      <button class="btn-mini" onclick="testDesktopAudio('refinery')">REFINERY</button>
+    </div>
+    <div id="audioTtsHint" style="color:var(--text-muted); font-size:0.62rem; line-height:1.35;"></div>
   </div>
 
   <!-- MFD page selector (left, above switchboard) + Glare-shield 10-lamp annunciators (right, above PFD) -->
@@ -1663,6 +1738,7 @@
       <button class="tab-btn" data-tab="systems" onclick="setTab('systems', this)">SYSTEMS</button>
       <button class="tab-btn" data-tab="vitals" onclick="setTab('vitals', this)">VITALS &amp; ENV</button>
       <button class="tab-btn" data-tab="actions" onclick="setTab('actions', this)">ACTIONS</button>
+      <button class="auto-page-btn active" id="autoPageBtn" onclick="toggleAutoPage()" title="Automatically switch between FLIGHT (seated) and VITALS &amp; ENV (on-foot/EVA)">AUTO</button>
     </div>
 
     <div class="annunciator-strip" id="annStrip">
@@ -2804,6 +2880,140 @@
       applyTheme('aegis');
     }
 
+    let autoPageEnabled = localStorage.getItem('sc_mfd_auto_page') !== '0';
+    let lastAutoContext = '';
+    let localClicksEnabled = localStorage.getItem('sc_mfd_tap_clicks') !== '0';
+    let tapAudioCtx = null;
+
+    function playTapClick() {
+      if (!localClicksEnabled || typeof AudioContext === 'undefined') return;
+      try {
+        if (!tapAudioCtx) tapAudioCtx = new AudioContext();
+        if (tapAudioCtx.state === 'suspended') tapAudioCtx.resume();
+        const osc = tapAudioCtx.createOscillator();
+        const gain = tapAudioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(1180, tapAudioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(420, tapAudioCtx.currentTime + 0.028);
+        gain.gain.setValueAtTime(0.06, tapAudioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, tapAudioCtx.currentTime + 0.03);
+        osc.connect(gain);
+        gain.connect(tapAudioCtx.destination);
+        osc.start();
+        osc.stop(tapAudioCtx.currentTime + 0.032);
+      } catch {}
+    }
+
+    function toggleLocalClicks(on) {
+      localClicksEnabled = Boolean(on);
+      localStorage.setItem('sc_mfd_tap_clicks', localClicksEnabled ? '1' : '0');
+      if (localClicksEnabled) playTapClick();
+    }
+
+    function renderAutoPageBtn() {
+      const btn = document.getElementById('autoPageBtn');
+      if (btn) btn.classList.toggle('active', autoPageEnabled);
+    }
+
+    function toggleAutoPage() {
+      autoPageEnabled = !autoPageEnabled;
+      localStorage.setItem('sc_mfd_auto_page', autoPageEnabled ? '1' : '0');
+      renderAutoPageBtn();
+    }
+
+    function applyAutoPageContext(ctxKind) {
+      if (!autoPageEnabled || !ctxKind || ctxKind === lastAutoContext) return;
+      lastAutoContext = ctxKind;
+      const target = ctxKind === 'foot' ? 'vitals' : 'flight';
+      setTab(target, document.querySelector(`.tab-btn[data-tab="${target}"]`));
+    }
+
+    function toggleAudioPopover() {
+      const el = document.getElementById('audioPopover');
+      if (!el) return;
+      const opening = !el.classList.contains('open');
+      el.classList.toggle('open', opening);
+      if (opening) loadDesktopAudioStatus();
+    }
+
+    function renderAudioStatus(st) {
+      if (!st || !st.config) return;
+      const cfg = st.config;
+      const pill = document.getElementById('audioPill');
+      if (pill) {
+        pill.textContent = cfg.enabled ? 'AUDIO: ON' : 'AUDIO: MUTE';
+        pill.className = `pill clickable ${cfg.enabled ? 'primary' : 'muted'}`;
+      }
+      const en = document.getElementById('audioEnabledChk');
+      const vol = document.getElementById('audioVolRange');
+      const volVal = document.getElementById('audioVolVal');
+      const gpws = document.getElementById('audioGpwsChk');
+      const warn = document.getElementById('audioWarnChk');
+      const opsChk = document.getElementById('audioOpsChk');
+      const clicksChk = document.getElementById('audioClicksChk');
+      if (en) en.checked = Boolean(cfg.enabled);
+      if (vol) vol.value = String(Math.round((cfg.volume ?? 0.85) * 100));
+      if (volVal) volVal.textContent = `${Math.round((cfg.volume ?? 0.85) * 100)}%`;
+      if (gpws) gpws.checked = Boolean(cfg.gpws);
+      if (warn) warn.checked = Boolean(cfg.warnings);
+      if (opsChk) opsChk.checked = Boolean(cfg.ops);
+      if (clicksChk) clicksChk.checked = localClicksEnabled;
+
+      const info = document.getElementById('audioBackendInfo');
+      if (info) {
+        const ttsLbl = (st.ttsBackend || 'tones-only').toUpperCase();
+        const plyLbl = (st.player || 'none').toUpperCase();
+        info.textContent = `${plyLbl} · ${ttsLbl}${st.lastCallout ? ' · Last: ' + st.lastCallout : ''}`;
+      }
+      const hint = document.getElementById('audioTtsHint');
+      if (hint) {
+        if (st.ttsBackend === 'tones-only') {
+          hint.textContent = 'Playing synthesized avionics tones on desktop. For spoken GPWS voice: install espeak-ng (sudo pacman -S espeak-ng) or piper + .onnx model in voices/.';
+        } else {
+          hint.textContent = `Spoken callouts active via ${st.ttsBackend} (${st.player}). Custom .wav/.ogg overrides supported in sounds/.`;
+        }
+      }
+    }
+
+    async function loadDesktopAudioStatus() {
+      try {
+        const r = await fetch('/api/audio/status');
+        if (r.ok) renderAudioStatus(await r.json());
+      } catch {}
+    }
+
+    async function saveDesktopAudio() {
+      const cfg = {
+        enabled: Boolean(document.getElementById('audioEnabledChk')?.checked),
+        volume: Number(document.getElementById('audioVolRange')?.value ?? 85) / 100,
+        gpws: Boolean(document.getElementById('audioGpwsChk')?.checked),
+        warnings: Boolean(document.getElementById('audioWarnChk')?.checked),
+        ops: Boolean(document.getElementById('audioOpsChk')?.checked),
+      };
+      try {
+        const r = await fetch('/api/audio/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        if (r.ok) renderAudioStatus(await r.json());
+      } catch {}
+    }
+
+    async function testDesktopAudio(kind) {
+      try {
+        const r = await fetch('/api/audio/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind }),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.status) renderAudioStatus(d.status);
+        }
+      } catch {}
+    }
+
     function setTab(tabId, btnEl) {
       document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
       document.getElementById(`page-${tabId}`).classList.add('active');
@@ -3253,6 +3463,9 @@
 
       if (!hasVehicleInFrame && (loco === 'ON FOOT' || loco === 'EVA')) {
         updateVehicle(null);
+        applyAutoPageContext('foot');
+      } else if (hasVehicleInFrame || loco === 'SEATED') {
+        applyAutoPageContext('ship');
       }
 
       if (st.uecBalance !== undefined && st.uecBalance !== null) {
@@ -3429,7 +3642,24 @@
       const gearDeployedNow = String(fst.gear || '').includes('DEPLOYED');
       updateShipSilhouette(vs.name, vs.className, Boolean(isLanded || gearDeployedNow));
 
-      document.getElementById('flightModeBanner').textContent = `HULL: ${hullDisplay} • LANDED: ${isLanded ? 'YES' : 'NO'}`;
+      const aglVal = Number(fin.radarAltitude);
+      const vsiVal = Number(fin.verticalSpeedIndicator ?? 0);
+      const validAgl = fin.radarAltitude !== undefined && fin.radarAltitude !== null && Number.isFinite(aglVal) && Math.abs(aglVal) < 1e20;
+      let approachNote = '';
+      if (!isSurfaceVeh && !isLanded && pwrOn && validAgl && aglVal > 0 && aglVal < 250) {
+        if ((aglVal < 150 && vsiVal < -35) || (aglVal < 45 && vsiVal < -18)) {
+          approachNote = ' • PULL UP!';
+        } else if ((aglVal < 250 && vsiVal < -24) || (aglVal < 75 && vsiVal < -11)) {
+          approachNote = ' • SINK RATE';
+        } else if (aglVal < 120 && vsiVal < -1.5 && !gearDeployedNow) {
+          approachNote = ' • CHECK GEAR';
+        } else {
+          approachNote = ' • APPROACH';
+        }
+      }
+      const bannerEl = document.getElementById('flightModeBanner');
+      bannerEl.textContent = `HULL: ${hullDisplay} • ${isSurfaceVeh ? vtype : (isLanded ? 'LANDED' : 'AIRBORNE')}${approachNote}`;
+      bannerEl.style.color = approachNote.includes('PULL UP') || approachNote.includes('SINK') || approachNote.includes('GEAR') ? 'var(--danger)' : (approachNote ? 'var(--warn)' : '');
 
       const modeName = cleanEnum(mm.mode, 'VEHICLE_MASTER_MODE_');
       const inferredNav410 = !isSurfaceVeh && !hasMasterModeObj && pwrOn && qdrvAnn !== 'off' && (!shldOn || shldAnn === 'off');
@@ -3776,6 +4006,7 @@
     }, 1000);
 
     function sendCmd(action, btnEl) {
+      playTapClick();
       if (btnEl) btnEl.classList.toggle('active');
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'command', action }));
@@ -3939,6 +4170,8 @@
     const reqHand = (urlParams.get('hand') || '').toLowerCase();
     const savedHand = localStorage.getItem('sc_mfd_hand') || 'left';
     applyHandLayout(reqHand === 'right' || reqHand === 'left' ? reqHand : savedHand);
+    renderAutoPageBtn();
+    loadDesktopAudioStatus();
 
     window.addEventListener('message', (ev) => {
       if (ev.data && ev.data.type === 'hub_theme_id' && ev.data.themeId) {

@@ -4,8 +4,11 @@ sc-riceyhub
 *.test
 *.out
 
-# Local user data, caches & secrets
+# Local user data, caches, voice models & secrets
 ship-cache/
+audio-cache/
+voices/
+sounds/
 data/*.local.json
 profiles/*.local.json
 uex-cache/

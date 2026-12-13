@@ -57,6 +57,7 @@ type Hub struct {
 	overlayClients map[*wsClient]bool
 	deck           *DeckStateTracker
 	ops            *OpsManager
+	audio          *CockpitAudio
 	meta           MetaStatus
 	lastFrames     map[string]any
 	lastJoySnap    LiveMonitorSnapshot
@@ -95,6 +96,12 @@ func (h *Hub) AttachOps(ops *OpsManager) {
 			h.broadcastDeck(deckMsg)
 		}
 	}
+}
+
+func (h *Hub) AttachAudio(a *CockpitAudio) {
+	h.mu.Lock()
+	h.audio = a
+	h.mu.Unlock()
 }
 
 func (h *Hub) InputBackend() string {
@@ -316,11 +323,16 @@ func (h *Hub) BroadcastTelemetry(msg []byte) {
 		}
 	}
 	ops := h.ops
+	audio := h.audio
 	h.mu.Unlock()
 	h.broadcast(msg)
 
 	if deckMsg, changed := h.deck.UpdateTelemetryMap(frame); changed {
 		h.broadcastDeck(deckMsg)
+	}
+
+	if audio != nil {
+		audio.ProcessTelemetryMap(frame)
 	}
 
 	if ops != nil {
@@ -379,11 +391,16 @@ func (h *Hub) BroadcastOps(snap OpsSnapshot) {
 	}
 
 	h.mu.RLock()
+	audio := h.audio
 	targets := make([]*wsClient, 0, len(h.opsClients))
 	for c := range h.opsClients {
 		targets = append(targets, c)
 	}
 	h.mu.RUnlock()
+
+	if audio != nil {
+		audio.ProcessOps(snap)
+	}
 
 	if len(targets) == 0 {
 		return
@@ -544,6 +561,7 @@ type AppDeps struct {
 	Monitor     *StickMonitor
 	Ops         *OpsManager
 	UEX         *UEXClient
+	Audio       *CockpitAudio
 	CacheDir    string
 }
 
@@ -858,6 +876,56 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		}
 		rsVal, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("rs")))
 		writeJSON(w, http.StatusOK, DecodeRadarSignature(rsVal, deps.UEX))
+	})
+
+	// ---- Desktop GPWS Voice & Avionics Audio APIs ----
+	mux.HandleFunc("/api/audio/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if deps.Audio == nil {
+			writeJSON(w, http.StatusOK, AudioStatus{Player: "none", TTSBackend: "disabled"})
+			return
+		}
+		writeJSON(w, http.StatusOK, deps.Audio.Status())
+	})
+
+	mux.HandleFunc("/api/audio/config", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if deps.Audio == nil {
+			http.Error(w, "audio engine unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var cfg AudioConfig
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&cfg); err != nil {
+			http.Error(w, "invalid audio config JSON", http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, deps.Audio.UpdateConfig(cfg))
+	})
+
+	mux.HandleFunc("/api/audio/test", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if deps.Audio == nil {
+			http.Error(w, "audio engine unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			Kind string `json:"kind"`
+		}
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&req)
+		label := deps.Audio.TriggerTest(req.Kind)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"triggered": label,
+			"status":    deps.Audio.Status(),
+		})
 	})
 
 	mux.HandleFunc("/api/refinery", func(w http.ResponseWriter, r *http.Request) {
@@ -1180,6 +1248,9 @@ func main() {
 	uexKey := flag.String("uex-key", os.Getenv("UEX_API_KEY"), "Optional UEX Corp 2.0 API key")
 	cacheDir := flag.String("cache-dir", "ship-cache", "Directory for cached top-down ship silhouettes")
 	uexCacheDir := flag.String("uex-cache", "uex-cache", "Directory for cached UEX Corp commodity prices")
+	audioEnabled := flag.Bool("audio", true, "Enable Linux desktop GPWS voice & cockpit audio alerts (PipeWire/PulseAudio)")
+	audioCacheDir := flag.String("audio-cache", "audio-cache", "Directory for cached synthesized tones and TTS callouts")
+	voiceModel := flag.String("voice-model", "", "Optional path to a Piper .onnx voice model for neural ship-computer voice")
 	launchOverlay := flag.Bool("overlay", false, "Auto-launch the native KDE Plasma Wayland overlay runner")
 	overlayMonitor := flag.String("overlay-monitor", "", "Optional Wayland monitor connector for the overlay (e.g. DP-1, DP-2)")
 	flag.Parse()
@@ -1220,6 +1291,14 @@ func main() {
 		hub.BroadcastJoyLive(monitor.Snapshot())
 	}
 	go monitor.Run(ctx)
+
+	// Desktop GPWS Voice & Avionics Audio Engine (PipeWire/PulseAudio)
+	audioEngine := NewCockpitAudio("data/audio.local.json", *audioCacheDir, "sounds", *voiceModel, *audioEnabled, false)
+	hub.AttachAudio(audioEngine)
+	audioEngine.Run(ctx)
+	audioSt := audioEngine.Status()
+	log.Printf("Desktop Cockpit Audio Ready: enabled=%v player=%s tts=%s (drop custom WAVs in sounds/ or install espeak-ng/piper for voice)",
+		audioSt.Config.Enabled, audioSt.Player, audioSt.TTSBackend)
 
 	// Ops Manager (Game.log tailer + Session aUEC + Refinery timers + Overlay mode)
 	ops := NewOpsManager(*gameLogPath, *refineryPath, *mockMode, func(snap OpsSnapshot) {
@@ -1262,6 +1341,7 @@ func main() {
 		Monitor:     monitor,
 		Ops:         ops,
 		UEX:         uex,
+		Audio:       audioEngine,
 		CacheDir:    *cacheDir,
 	})
 
