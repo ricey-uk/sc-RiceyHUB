@@ -428,6 +428,10 @@
       padding: 4px 10px;
     }
 
+    body.layout-right-hand .strip-row {
+      flex-direction: row-reverse;
+    }
+
     .annunciator-strip {
       display: flex;
       flex-wrap: wrap;
@@ -490,7 +494,38 @@
     }
 
     #page-flight {
-      grid-template-columns: 1.48fr 1.02fr;
+      grid-template-columns: 1.04fr 1.46fr;
+    }
+
+    body.layout-right-hand #page-flight {
+      grid-template-columns: 1.46fr 1.04fr;
+    }
+
+    body.layout-right-hand #panel-pfd {
+      order: 1;
+    }
+
+    body.layout-right-hand #panel-switchboard {
+      order: 2;
+    }
+
+    .hand-toggle-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 0.6rem;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      padding: 2px 7px;
+      cursor: pointer;
+      touch-action: manipulation;
+      text-transform: uppercase;
+    }
+
+    .hand-toggle-btn:hover {
+      border-color: var(--primary);
+      color: var(--primary);
     }
 
     #page-systems {
@@ -822,7 +857,7 @@
       flex: 1;
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      gap: 7px;
+      gap: 8px;
       min-height: 0;
     }
 
@@ -856,6 +891,8 @@
       gap: 4px;
       padding: 8px 9px;
       cursor: pointer;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
       min-height: 58px;
       clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
       transition: transform 0.06s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
@@ -1619,8 +1656,15 @@
     </div>
   </div>
 
-  <!-- Glare-shield 10-lamp annunciators + MFD page selector -->
+  <!-- MFD page selector (left, above switchboard) + Glare-shield 10-lamp annunciators (right, above PFD) -->
   <div class="strip-row">
+    <div class="tab-bar">
+      <button class="tab-btn active" data-tab="flight" onclick="setTab('flight', this)">FLIGHT</button>
+      <button class="tab-btn" data-tab="systems" onclick="setTab('systems', this)">SYSTEMS</button>
+      <button class="tab-btn" data-tab="vitals" onclick="setTab('vitals', this)">VITALS &amp; ENV</button>
+      <button class="tab-btn" data-tab="actions" onclick="setTab('actions', this)">ACTIONS</button>
+    </div>
+
     <div class="annunciator-strip" id="annStrip">
       <div class="ann-lamp" id="ann-pwr">PWR</div>
       <div class="ann-lamp" id="ann-wpn">WPN</div>
@@ -1633,18 +1677,69 @@
       <div class="ann-lamp" id="ann-hit">HIT</div>
       <div class="ann-lamp" id="ann-misl">MISL</div>
     </div>
-
-    <div class="tab-bar">
-      <button class="tab-btn active" data-tab="flight" onclick="setTab('flight', this)">FLIGHT</button>
-      <button class="tab-btn" data-tab="systems" onclick="setTab('systems', this)">SYSTEMS</button>
-      <button class="tab-btn" data-tab="vitals" onclick="setTab('vitals', this)">VITALS &amp; ENV</button>
-      <button class="tab-btn" data-tab="actions" onclick="setTab('actions', this)">ACTIONS</button>
-    </div>
   </div>
 
-  <!-- PAGE 1: FLIGHT (PRIMARY FLIGHT DISPLAY + TACTILE SWITCHBOARD) -->
+  <!-- PAGE 1: FLIGHT (LEFT-HAND TACTILE SWITCHBOARD + PRIMARY FLIGHT DISPLAY) -->
   <div class="page active" id="page-flight">
-    <div class="panel">
+    <!-- LEFT: Grouped Tactile Avionics Switchboard (bottom-up reach hierarchy for left hand over keyboard) -->
+    <div class="panel" id="panel-switchboard">
+      <div class="panel-header">
+        <span>COCKPIT SWITCHBOARD</span>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="hand-toggle-btn" id="handLayoutBtn" onclick="toggleHandLayout()" title="Swap Switchboard &amp; PFD between left-hand and right-hand layouts">⇄ L-HAND</button>
+          <span id="inputHint">TOUCH READY</span>
+        </div>
+      </div>
+
+      <div class="switch-banks">
+        <!-- Row 1 (TOP / farthest reach): accidental-tap guard for critical power systems -->
+        <div class="switch-bank">
+          <div class="bank-label">POWER &amp; ARMAMENT</div>
+          <div class="bank-grid">
+            <button class="mfd-btn" id="btn-power" onclick="sendCmd('ship.power', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">U</span></div><span class="btn-title">POWER</span><span class="sub" id="sub-power">--</span></button>
+            <button class="mfd-btn" id="btn-engines" onclick="sendCmd('ship.engines', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">I</span></div><span class="btn-title">ENGINES</span><span class="sub" id="sub-engines">--</span></button>
+            <button class="mfd-btn" id="btn-shields" onclick="sendCmd('ship.shields', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">O</span></div><span class="btn-title">SHIELDS</span><span class="sub" id="sub-shields">--</span></button>
+            <button class="mfd-btn" id="btn-weapons" onclick="sendCmd('ship.weapons', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">P</span></div><span class="btn-title">WEAPONS</span><span class="sub" id="sub-weapons">--</span></button>
+          </div>
+        </div>
+
+        <!-- Row 2 (UPPER-MID): parked / hangar / hull utility -->
+        <div class="switch-bank">
+          <div class="bank-label">UTILITY &amp; ACCESS</div>
+          <div class="bank-grid">
+            <button class="mfd-btn" id="btn-lights" onclick="sendCmd('ship.lights', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">L</span></div><span class="btn-title">LIGHTS</span><span class="sub" id="sub-lights">--</span></button>
+            <button class="mfd-btn" id="btn-doors" onclick="sendCmd('ship.doors', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+O</span></div><span class="btn-title">DOORS</span><span class="sub" id="sub-doors">--</span></button>
+            <button class="mfd-btn" id="btn-door-locks" onclick="sendCmd('ship.door_locks', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+L</span></div><span class="btn-title">LOCKS</span><span class="sub" id="sub-door-locks">--</span></button>
+            <button class="mfd-btn" id="btn-transform" onclick="sendCmd('ship.transform', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+K</span></div><span class="btn-title">CONFIG</span><span class="sub" id="sub-transform">--</span></button>
+          </div>
+        </div>
+
+        <!-- Row 3 (LOWER-MID): active flight & landing approach -->
+        <div class="switch-bank">
+          <div class="bank-label">FLIGHT CONTROL</div>
+          <div class="bank-grid">
+            <button class="mfd-btn warn" id="btn-gear" onclick="sendCmd('ship.landing_gear', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">N</span></div><span class="btn-title">GEAR</span><span class="sub" id="sub-gear">--</span></button>
+            <button class="mfd-btn warn" id="btn-vtol" onclick="sendCmd('ship.vtol', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">K</span></div><span class="btn-title">VTOL</span><span class="sub" id="sub-vtol">--</span></button>
+            <button class="mfd-btn" id="btn-coupled" onclick="sendCmd('ship.coupled', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">C</span></div><span class="btn-title">COUPLED</span><span class="sub" id="sub-coupled">--</span></button>
+            <button class="mfd-btn" id="btn-cruise" onclick="sendCmd('ship.cruise', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+C</span></div><span class="btn-title">CRUISE</span><span class="sub" id="sub-cruise">--</span></button>
+          </div>
+        </div>
+
+        <!-- Row 4 (BOTTOM / shortest reach directly above left hand): reflex countermeasures & navigation -->
+        <div class="switch-bank">
+          <div class="bank-label">COMBAT &amp; QUANTUM</div>
+          <div class="bank-grid">
+            <button class="mfd-btn warn" id="btn-decoy" onclick="sendCmd('ship.decoy', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">H</span></div><span class="btn-title">DECOY</span><span class="sub" id="sub-decoy">--</span></button>
+            <button class="mfd-btn" id="btn-ping" onclick="sendCmd('ship.ping', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">TAB</span></div><span class="btn-title">PING</span><span class="sub">RADAR</span></button>
+            <button class="mfd-btn" id="btn-master" onclick="sendCmd('ship.master_mode', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">HOLD B</span></div><span class="btn-title" id="label-master">SCM MODE</span><span class="sub" id="sub-master">--</span></button>
+            <button class="mfd-btn secondary" id="btn-quantum" onclick="sendCmd('ship.quantum', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">B</span></div><span class="btn-title">QUANTUM</span><span class="sub" id="sub-quantum">--</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Primary Flight Display (unobstructed when left hand reaches for switches) -->
+    <div class="panel" id="panel-pfd">
       <div class="panel-header">
         <span>PRIMARY FLIGHT DISPLAY // PFD</span>
         <span id="flightModeBanner">HULL: --% • LANDED: NO</span>
@@ -1844,56 +1939,6 @@
             </div>
             <div class="eicas-track"><div class="eicas-fill ok" id="eicas-hull-bar"></div></div>
             <div class="eicas-sub"><span id="eicas-shld-sub">SHLD: --%</span><span id="eicas-mode-sub">SCM</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- RIGHT: Grouped Tactile Avionics Switchboard -->
-    <div class="panel">
-      <div class="panel-header">
-        <span>COCKPIT SWITCHBOARD</span>
-        <span id="inputHint">TOUCH READY</span>
-      </div>
-
-      <div class="switch-banks">
-        <div class="switch-bank">
-          <div class="bank-label">POWER &amp; ARMAMENT</div>
-          <div class="bank-grid">
-            <button class="mfd-btn" id="btn-power" onclick="sendCmd('ship.power', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">U</span></div><span class="btn-title">POWER</span><span class="sub" id="sub-power">--</span></button>
-            <button class="mfd-btn" id="btn-engines" onclick="sendCmd('ship.engines', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">I</span></div><span class="btn-title">ENGINES</span><span class="sub" id="sub-engines">--</span></button>
-            <button class="mfd-btn" id="btn-shields" onclick="sendCmd('ship.shields', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">O</span></div><span class="btn-title">SHIELDS</span><span class="sub" id="sub-shields">--</span></button>
-            <button class="mfd-btn" id="btn-weapons" onclick="sendCmd('ship.weapons', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">P</span></div><span class="btn-title">WEAPONS</span><span class="sub" id="sub-weapons">--</span></button>
-          </div>
-        </div>
-
-        <div class="switch-bank">
-          <div class="bank-label">FLIGHT &amp; CONFIGURATION</div>
-          <div class="bank-grid">
-            <button class="mfd-btn warn" id="btn-gear" onclick="sendCmd('ship.landing_gear', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">N</span></div><span class="btn-title">GEAR</span><span class="sub" id="sub-gear">--</span></button>
-            <button class="mfd-btn warn" id="btn-vtol" onclick="sendCmd('ship.vtol', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">K</span></div><span class="btn-title">VTOL</span><span class="sub" id="sub-vtol">--</span></button>
-            <button class="mfd-btn" id="btn-transform" onclick="sendCmd('ship.transform', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+K</span></div><span class="btn-title">CONFIG</span><span class="sub" id="sub-transform">--</span></button>
-            <button class="mfd-btn" id="btn-coupled" onclick="sendCmd('ship.coupled', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">C</span></div><span class="btn-title">COUPLED</span><span class="sub" id="sub-coupled">--</span></button>
-          </div>
-        </div>
-
-        <div class="switch-bank">
-          <div class="bank-label">UTILITY &amp; ACCESS</div>
-          <div class="bank-grid">
-            <button class="mfd-btn" id="btn-lights" onclick="sendCmd('ship.lights', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">L</span></div><span class="btn-title">LIGHTS</span><span class="sub" id="sub-lights">--</span></button>
-            <button class="mfd-btn" id="btn-doors" onclick="sendCmd('ship.doors', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+O</span></div><span class="btn-title">DOORS</span><span class="sub" id="sub-doors">--</span></button>
-            <button class="mfd-btn" id="btn-door-locks" onclick="sendCmd('ship.door_locks', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+L</span></div><span class="btn-title">LOCKS</span><span class="sub" id="sub-door-locks">--</span></button>
-            <button class="mfd-btn" id="btn-cruise" onclick="sendCmd('ship.cruise', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">A+C</span></div><span class="btn-title">CRUISE</span><span class="sub" id="sub-cruise">--</span></button>
-          </div>
-        </div>
-
-        <div class="switch-bank">
-          <div class="bank-label">QUANTUM &amp; COUNTERMEASURES</div>
-          <div class="bank-grid">
-            <button class="mfd-btn secondary" id="btn-quantum" onclick="sendCmd('ship.quantum', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">B</span></div><span class="btn-title">QUANTUM</span><span class="sub" id="sub-quantum">--</span></button>
-            <button class="mfd-btn" id="btn-master" onclick="sendCmd('ship.master_mode', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">HOLD B</span></div><span class="btn-title" id="label-master">SCM MODE</span><span class="sub" id="sub-master">--</span></button>
-            <button class="mfd-btn" id="btn-ping" onclick="sendCmd('ship.ping', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">TAB</span></div><span class="btn-title">PING</span><span class="sub">RADAR</span></button>
-            <button class="mfd-btn warn" id="btn-decoy" onclick="sendCmd('ship.decoy', this)"><div class="mfd-btn-top"><div class="led"></div><span class="keyhint">H</span></div><span class="btn-title">DECOY</span><span class="sub" id="sub-decoy">--</span></button>
           </div>
         </div>
       </div>
@@ -2764,6 +2809,23 @@
       document.getElementById(`page-${tabId}`).classList.add('active');
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       if (btnEl) btnEl.classList.add('active');
+    }
+
+    // Left-hand (default, switchboard left) vs right-hand (switchboard right) Flight layout
+    function applyHandLayout(hand) {
+      const isRight = hand === 'right';
+      document.body.classList.toggle('layout-right-hand', isRight);
+      const btn = document.getElementById('handLayoutBtn');
+      if (btn) btn.textContent = isRight ? '⇄ R-HAND' : '⇄ L-HAND';
+      measureHeadingWrap();
+      lastHdgRenderKey = '';
+      renderHeadingTape(lastHeadingDeg);
+    }
+
+    function toggleHandLayout() {
+      const next = document.body.classList.contains('layout-right-hand') ? 'left' : 'right';
+      localStorage.setItem('sc_mfd_hand', next);
+      applyHandLayout(next);
     }
 
     // Privacy toggle for aUEC balance (useful if streaming/recording)
@@ -3864,7 +3926,7 @@
     renderIfcsMatrix(null);
     renderWeapons(null);
 
-    // Optional URL params (?tab=flight|systems|vitals|actions & ?theme=rsi) for multi-tablet MFD bookmarks.
+    // Optional URL params (?tab=flight|systems|vitals|actions & ?theme=rsi & ?hand=left|right) for multi-tablet MFD bookmarks.
     const urlParams = new URLSearchParams(location.search);
     const reqTab = (urlParams.get('tab') || '').toLowerCase();
     if (['flight', 'systems', 'vitals', 'actions'].includes(reqTab)) {
@@ -3874,6 +3936,9 @@
     if (reqTheme && MANUFACTURER_THEMES[reqTheme]) {
       selectManualTheme(reqTheme);
     }
+    const reqHand = (urlParams.get('hand') || '').toLowerCase();
+    const savedHand = localStorage.getItem('sc_mfd_hand') || 'left';
+    applyHandLayout(reqHand === 'right' || reqHand === 'left' ? reqHand : savedHand);
 
     window.addEventListener('message', (ev) => {
       if (ev.data && ev.data.type === 'hub_theme_id' && ev.data.themeId) {
