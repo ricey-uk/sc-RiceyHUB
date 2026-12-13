@@ -848,6 +848,105 @@ func TestMockModeWebSocketsEndToEnd(t *testing.T) {
 	}
 }
 
+func TestRadarSignatureDecoderAndShipSpecAutoSCU(t *testing.T) {
+	uex := NewUEXClient("", "", t.TempDir())
+
+	// 1. Exact Salvage Panels (4x 2000 = 8000)
+	sal := DecodeRadarSignature(8000, uex)
+	if len(sal.Matches) == 0 || !sal.Matches[0].Exact || sal.Matches[0].Category != "Salvage" || sal.Matches[0].NodeCount != 4 {
+		t.Fatalf("expected 4x Salvage Panels for RS 8000, got %+v", sal.Matches)
+	}
+
+	// 2. Exact ROC Gemstones (5x 620 = 3100)
+	gem := DecodeRadarSignature(3100, uex)
+	if len(gem.Matches) == 0 || !gem.Matches[0].Exact || gem.Matches[0].Category != "Gem" || gem.Matches[0].NodeCount != 5 {
+		t.Fatalf("expected 5x ROC Gems for RS 3100, got %+v", gem.Matches)
+	}
+
+	// 3. Exact 4.x Quantainium (2x 3170 = 6340)
+	q := DecodeRadarSignature(6340, uex)
+	if len(q.Matches) == 0 || !q.Matches[0].Exact || q.Matches[0].Name != "Quantainium" || q.Matches[0].NodeCount != 2 {
+		t.Fatalf("expected 2x Quantainium for RS 6340, got %+v", q.Matches)
+	}
+
+	// 4. Exact C-Type Asteroid (3x 1700 = 5100)
+	ast := DecodeRadarSignature(5100, uex)
+	if len(ast.Matches) == 0 || !ast.Matches[0].Exact || ast.Matches[0].Name != "C-Type Asteroid" || ast.Matches[0].NodeCount != 3 {
+		t.Fatalf("expected 3x C-Type Asteroid for RS 5100, got %+v", ast.Matches)
+	}
+
+	// 5. Near-match fallback (6350 -> ~2x Quantainium, delta +10)
+	near := DecodeRadarSignature(6350, uex)
+	if len(near.Matches) == 0 || near.Matches[0].Exact || near.Matches[0].Name != "Quantainium" || near.Matches[0].Delta != 10 {
+		t.Fatalf("expected near-match 2x Quantainium (+10) for RS 6350, got %+v", near.Matches)
+	}
+
+	// 6. Ship cargo/ore/salvage spec lookups + HTTP endpoints
+	cache := NewShipSilhouetteCache(t.TempDir())
+	cutlass := cache.LookupSpec(context.Background(), "DRAKE CUTLASS BLACK", "DRAK_Cutlass_Black_123456", "DRAK_Cutlass_Black")
+	if cutlass.CargoSCU != 46 || cutlass.Source != "BUILT-IN 4.x" {
+		t.Fatalf("expected Cutlass Black 46 SCU, got %+v", cutlass)
+	}
+	prospector := cache.LookupSpec(context.Background(), "MISC PROSPECTOR", "MISC_Prospector_998877", "MISC_Prospector")
+	if prospector.OreSCU != 32 || prospector.CargoSCU != 32 {
+		t.Fatalf("expected Prospector 32 SCU ore, got %+v", prospector)
+	}
+	hornet := cache.LookupSpec(context.Background(), "ANVIL HORNET F7A MK2", "ANVL_Hornet_F7A_Mk2_939204871240", "ANVL_Hornet_F7A_Mk2")
+	if hornet.CargoSCU != 0 {
+		t.Fatalf("expected Hornet 0 SCU, got %+v", hornet)
+	}
+
+	// 7. End-to-end HTTP /api/ship-spec (active vessel) & /api/ops/decode-rs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	km := DefaultKeyMap()
+	u, err := NewUnifiedInput("dry-run", true, km)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	hub := NewHub(u.BackendName(), km)
+	ops := NewOpsManager("", filepath.Join(t.TempDir(), "ref.json"), false, nil)
+	hub.AttachOps(ops)
+	hub.BroadcastTelemetry([]byte(`{
+		"vehicle": {
+			"state": {
+				"name": "RSI_Constellation_Taurus_9988776655",
+				"className": "RSI_Constellation_Taurus",
+				"type": "VEHICLE_TYPE_SPACESHIP"
+			}
+		}
+	}`))
+
+	mux := newAppMux(ctx, AppDeps{
+		Hub:      hub,
+		Injector: u,
+		Store:    NewProfileStore(filepath.Join(t.TempDir(), "hosas.json"), u),
+		Ops:      ops,
+		UEX:      uex,
+		CacheDir: t.TempDir(),
+	})
+
+	rrSpec := httptest.NewRecorder()
+	mux.ServeHTTP(rrSpec, httptest.NewRequest(http.MethodGet, "/api/ship-spec", nil))
+	if rrSpec.Code != http.StatusOK {
+		t.Fatalf("/api/ship-spec failed: %d %s", rrSpec.Code, rrSpec.Body.String())
+	}
+	var specResp ShipSpec
+	if err := json.Unmarshal(rrSpec.Body.Bytes(), &specResp); err != nil {
+		t.Fatal(err)
+	}
+	if !specResp.HasVehicle || specResp.CargoSCU != 174 {
+		t.Fatalf("expected active Taurus 174 SCU from /api/ship-spec, got %+v", specResp)
+	}
+
+	rrRS := httptest.NewRecorder()
+	mux.ServeHTTP(rrRS, httptest.NewRequest(http.MethodGet, "/api/ops/decode-rs?rs=6340", nil))
+	if rrRS.Code != http.StatusOK || !strings.Contains(rrRS.Body.String(), "Quantainium") {
+		t.Fatalf("/api/ops/decode-rs failed: %d %s", rrRS.Code, rrRS.Body.String())
+	}
+}
+
 func BenchmarkBroadcastTelemetrySteadyState(b *testing.B) {
 	km := DefaultKeyMap()
 	hub := NewHub("dry-run", km)

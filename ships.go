@@ -32,6 +32,24 @@ type ShipSilhouetteCache struct {
 	mu       sync.Mutex
 	inFlight map[string]chan struct{}
 	missTTL  map[string]time.Time
+	specMem  map[string]ShipSpec
+}
+
+// ShipSpec holds cargo SCU and role metadata for Auto-SCU trade sync & ship info cards.
+type ShipSpec struct {
+	HasVehicle   bool    `json:"hasVehicle"`
+	DisplayName  string  `json:"displayName"`
+	RawName      string  `json:"rawName,omitempty"`
+	ClassName    string  `json:"className,omitempty"`
+	Manufacturer string  `json:"manufacturer,omitempty"`
+	Role         string  `json:"role,omitempty"`
+	CargoSCU     int     `json:"cargoScu"`
+	OreSCU       int     `json:"oreScu,omitempty"`
+	SalvageSCU   int     `json:"salvageScu,omitempty"`
+	Source       string  `json:"source"` // "FLEETYARDS", "BUILT-IN 4.x", "NONE"
+	Length       float64 `json:"length,omitempty"`
+	MinCrew      int     `json:"minCrew,omitempty"`
+	MaxCrew      int     `json:"maxCrew,omitempty"`
 }
 
 func NewShipSilhouetteCache(cacheDir string) *ShipSilhouetteCache {
@@ -43,6 +61,7 @@ func NewShipSilhouetteCache(cacheDir string) *ShipSilhouetteCache {
 		},
 		inFlight: make(map[string]chan struct{}),
 		missTTL:  make(map[string]time.Time),
+		specMem:  make(map[string]ShipSpec),
 	}
 }
 
@@ -66,10 +85,19 @@ func (m *fyMediaItem) bestURL() string {
 }
 
 type fyModel struct {
-	Name         string `json:"name"`
-	Slug         string `json:"slug"`
-	SCIdentifier string `json:"scIdentifier"`
-	Media        struct {
+	Name                string  `json:"name"`
+	Slug                string  `json:"slug"`
+	SCIdentifier        string  `json:"scIdentifier"`
+	Cargo               float64 `json:"cargo"`
+	Classification      string  `json:"classification"`
+	ClassificationLabel string  `json:"classificationLabel"`
+	Length              float64 `json:"length"`
+	MinCrew             int     `json:"minCrew"`
+	MaxCrew             int     `json:"maxCrew"`
+	Manufacturer        struct {
+		Name string `json:"name"`
+	} `json:"manufacturer"`
+	Media struct {
 		TopView       *fyMediaItem `json:"topView"`
 		LandedTopView *fyMediaItem `json:"landedTopView"`
 	} `json:"media"`
@@ -311,8 +339,233 @@ func (c *ShipSilhouetteCache) fetchAndCache(
 	}
 
 	c.writeCache(cacheKey, data)
+	c.writeSpecCache(slugs[0], modelToSpec(model, "", ""))
 	log.Printf("Cached ship silhouette %q (%s) -> %s (%d bytes)", model.Name, mode, c.cachePath(cacheKey), len(data))
 	return data, nil
+}
+
+func modelToSpec(m *fyModel, rawName, rawClass string) ShipSpec {
+	role := strings.TrimSpace(m.ClassificationLabel)
+	if role == "" {
+		role = strings.TrimSpace(m.Classification)
+	}
+	return ShipSpec{
+		HasVehicle:   true,
+		DisplayName:  strings.ToUpper(strings.TrimSpace(m.Name)),
+		RawName:      rawName,
+		ClassName:    rawClass,
+		Manufacturer: strings.TrimSpace(m.Manufacturer.Name),
+		Role:         role,
+		CargoSCU:     int(m.Cargo + 0.5),
+		Source:       "FLEETYARDS",
+		Length:       m.Length,
+		MinCrew:      m.MinCrew,
+		MaxCrew:      m.MaxCrew,
+	}
+}
+
+func (c *ShipSilhouetteCache) specCachePath(slugKey string) string {
+	safe := reNonSlugChars.ReplaceAllString(strings.ToLower(slugKey), "_")
+	return filepath.Join(c.cacheDir, safe+"_spec.json")
+}
+
+func (c *ShipSilhouetteCache) readSpecCache(slugKey string) (ShipSpec, bool) {
+	c.mu.Lock()
+	if s, ok := c.specMem[slugKey]; ok {
+		c.mu.Unlock()
+		return s, true
+	}
+	c.mu.Unlock()
+	if c.cacheDir == "" {
+		return ShipSpec{}, false
+	}
+	b, err := os.ReadFile(c.specCachePath(slugKey))
+	if err != nil || len(b) == 0 {
+		return ShipSpec{}, false
+	}
+	var s ShipSpec
+	if err := json.Unmarshal(b, &s); err != nil {
+		return ShipSpec{}, false
+	}
+	c.mu.Lock()
+	c.specMem[slugKey] = s
+	c.mu.Unlock()
+	return s, true
+}
+
+func (c *ShipSilhouetteCache) writeSpecCache(slugKey string, spec ShipSpec) {
+	c.mu.Lock()
+	c.specMem[slugKey] = spec
+	c.mu.Unlock()
+	if c.cacheDir == "" {
+		return
+	}
+	if err := os.MkdirAll(c.cacheDir, 0o755); err != nil {
+		return
+	}
+	if b, err := json.Marshal(spec); err == nil {
+		_ = os.WriteFile(c.specCachePath(slugKey), b, 0o644)
+	}
+}
+
+// Built-in Star Citizen 4.x cargo/ore/salvage capacity table for instant offline & mock Auto-SCU sync.
+type builtInShipEntry struct {
+	tokens     []string
+	role       string
+	cargoSCU   int
+	oreSCU     int
+	salvageSCU int
+}
+
+var builtInShipSpecs = []builtInShipEntry{
+	// Freight & Multi-Role Haulers
+	{tokens: []string{"hull", "c"}, role: "Heavy Freight", cargoSCU: 4608},
+	{tokens: []string{"hull", "a"}, role: "Light Freight", cargoSCU: 64},
+	{tokens: []string{"c2", "hercules"}, role: "Heavy Freight", cargoSCU: 696},
+	{tokens: []string{"starlifter", "c2"}, role: "Heavy Freight", cargoSCU: 696},
+	{tokens: []string{"m2", "hercules"}, role: "Military Transport", cargoSCU: 522},
+	{tokens: []string{"a2", "hercules"}, role: "Heavy Bomber", cargoSCU: 216},
+	{tokens: []string{"caterpillar"}, role: "Heavy Freight", cargoSCU: 576},
+	{tokens: []string{"carrack"}, role: "Expedition", cargoSCU: 456},
+	{tokens: []string{"890", "jump"}, role: "Luxury Touring", cargoSCU: 388},
+	{tokens: []string{"starlancer", "max"}, role: "Heavy Freight", cargoSCU: 224},
+	{tokens: []string{"starlancer", "tac"}, role: "Gunship", cargoSCU: 96},
+	{tokens: []string{"constellation", "taurus"}, role: "Medium Freight", cargoSCU: 174},
+	{tokens: []string{"constellation", "andromeda"}, role: "Gunship / Freight", cargoSCU: 96},
+	{tokens: []string{"constellation", "aquila"}, role: "Exploration", cargoSCU: 96},
+	{tokens: []string{"constellation", "phoenix"}, role: "Luxury Touring", cargoSCU: 80},
+	{tokens: []string{"zeus", "cl"}, role: "Medium Freight", cargoSCU: 128},
+	{tokens: []string{"zeus", "es"}, role: "Exploration", cargoSCU: 32},
+	{tokens: []string{"freelancer", "max"}, role: "Medium Freight", cargoSCU: 120},
+	{tokens: []string{"freelancer", "dur"}, role: "Exploration", cargoSCU: 36},
+	{tokens: []string{"freelancer", "mis"}, role: "Gunship", cargoSCU: 36},
+	{tokens: []string{"freelancer"}, role: "Medium Freight", cargoSCU: 66},
+	{tokens: []string{"mercury"}, role: "Data / Freight", cargoSCU: 114},
+	{tokens: []string{"star", "runner"}, role: "Data / Freight", cargoSCU: 114},
+	{tokens: []string{"raft"}, role: "Medium Freight", cargoSCU: 96},
+	{tokens: []string{"corsair"}, role: "Exploration", cargoSCU: 72},
+	{tokens: []string{"c1", "spirit"}, role: "Medium Freight", cargoSCU: 64},
+	{tokens: []string{"spirit", "c1"}, role: "Medium Freight", cargoSCU: 64},
+	{tokens: []string{"a1", "spirit"}, role: "Medium Bomber", cargoSCU: 0},
+	{tokens: []string{"cutlass", "black"}, role: "Medium Fighter / Freight", cargoSCU: 46},
+	{tokens: []string{"cutlass", "red"}, role: "Medical", cargoSCU: 12},
+	{tokens: []string{"cutlass", "blue"}, role: "Interdiction", cargoSCU: 12},
+	{tokens: []string{"cutlass", "steel"}, role: "Dropship", cargoSCU: 0},
+	{tokens: []string{"400i"}, role: "Touring", cargoSCU: 42},
+	{tokens: []string{"600i"}, role: "Exploration", cargoSCU: 40},
+	{tokens: []string{"valkyrie"}, role: "Dropship", cargoSCU: 30},
+	{tokens: []string{"nomad"}, role: "Light Freight", cargoSCU: 24},
+	{tokens: []string{"315p"}, role: "Pathfinder", cargoSCU: 12},
+	{tokens: []string{"300i"}, role: "Touring", cargoSCU: 8},
+	{tokens: []string{"avenger", "titan"}, role: "Light Freight", cargoSCU: 8},
+	{tokens: []string{"intrepid"}, role: "Starter / Light Freight", cargoSCU: 8},
+	{tokens: []string{"cutter", "rambler"}, role: "Starter", cargoSCU: 2},
+	{tokens: []string{"cutter"}, role: "Starter", cargoSCU: 4},
+	{tokens: []string{"syulen"}, role: "Starter", cargoSCU: 6},
+	{tokens: []string{"c8x", "pisces"}, role: "Snub / Pathfinder", cargoSCU: 4},
+	{tokens: []string{"c8r", "pisces"}, role: "Medical Snub", cargoSCU: 0},
+	{tokens: []string{"aurora", "cl"}, role: "Light Freight", cargoSCU: 6},
+	{tokens: []string{"aurora"}, role: "Starter", cargoSCU: 3},
+	{tokens: []string{"mustang", "alpha"}, role: "Starter", cargoSCU: 4},
+
+	// Mining & Salvage Industrial Vessels
+	{tokens: []string{"reclaimer"}, role: "Heavy Salvage", cargoSCU: 420, salvageSCU: 420},
+	{tokens: []string{"mole"}, role: "Medium Mining", cargoSCU: 96, oreSCU: 96},
+	{tokens: []string{"prospector"}, role: "Light Mining", cargoSCU: 32, oreSCU: 32},
+	{tokens: []string{"golem"}, role: "Starter Mining", cargoSCU: 32, oreSCU: 32},
+	{tokens: []string{"vulture"}, role: "Light Salvage", cargoSCU: 12, salvageSCU: 25},
+	{tokens: []string{"fortune"}, role: "Light Salvage", cargoSCU: 12, salvageSCU: 24},
+	{tokens: []string{"roc", "ds"}, role: "Ground Mining", cargoSCU: 3, oreSCU: 3},
+	{tokens: []string{"roc"}, role: "Ground Mining", cargoSCU: 1, oreSCU: 1},
+
+	// Combat Fighters (0 SCU)
+	{tokens: []string{"hornet"}, role: "Medium Fighter", cargoSCU: 0},
+	{tokens: []string{"gladius"}, role: "Light Fighter", cargoSCU: 0},
+	{tokens: []string{"arrow"}, role: "Light Fighter", cargoSCU: 0},
+	{tokens: []string{"sabre"}, role: "Stealth Fighter", cargoSCU: 0},
+	{tokens: []string{"vanguard"}, role: "Heavy Fighter", cargoSCU: 0},
+	{tokens: []string{"f8c"}, role: "Heavy Fighter", cargoSCU: 0},
+	{tokens: []string{"guardian"}, role: "Heavy Fighter", cargoSCU: 0},
+	{tokens: []string{"scorpius"}, role: "Heavy Fighter", cargoSCU: 0},
+	{tokens: []string{"ares"}, role: "Heavy Fighter", cargoSCU: 0},
+	{tokens: []string{"buccaneer"}, role: "Light Fighter", cargoSCU: 0},
+	{tokens: []string{"talon"}, role: "Light Fighter", cargoSCU: 0},
+	{tokens: []string{"fury"}, role: "Snub Fighter", cargoSCU: 0},
+	{tokens: []string{"eclipse"}, role: "Stealth Bomber", cargoSCU: 0},
+	{tokens: []string{"retaliator"}, role: "Heavy Bomber", cargoSCU: 0},
+	{tokens: []string{"polaris"}, role: "Corvette", cargoSCU: 576},
+	{tokens: []string{"hammerhead"}, role: "Heavy Gunship", cargoSCU: 40},
+	{tokens: []string{"redeemer"}, role: "Gunship", cargoSCU: 2},
+}
+
+func lookupBuiltInShipSpec(displayName, rawName, rawClass string) (ShipSpec, bool) {
+	hay := strings.ToLower(strings.TrimSpace(rawName + " " + rawClass + " " + displayName))
+	hay = reNonSlugChars.ReplaceAllString(hay, " ")
+	for _, entry := range builtInShipSpecs {
+		matched := true
+		for _, tok := range entry.tokens {
+			if !strings.Contains(" "+hay+" ", " "+tok+" ") && !strings.Contains(hay, tok) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return ShipSpec{
+				HasVehicle:  true,
+				DisplayName: displayName,
+				RawName:     rawName,
+				ClassName:   rawClass,
+				Role:        entry.role,
+				CargoSCU:    entry.cargoSCU,
+				OreSCU:      entry.oreSCU,
+				SalvageSCU:  entry.salvageSCU,
+				Source:      "BUILT-IN 4.x",
+			}, true
+		}
+	}
+	return ShipSpec{}, false
+}
+
+// LookupSpec resolves ship cargo/role specs from local cache, built-in SC 4.x table, or live FleetYards API.
+func (c *ShipSilhouetteCache) LookupSpec(ctx context.Context, displayName, rawName, rawClass string) ShipSpec {
+	slugs, scID, searchTerms := buildShipCandidates(rawName, rawClass)
+	if len(slugs) > 0 {
+		if cached, ok := c.readSpecCache(slugs[0]); ok {
+			if displayName != "" {
+				cached.DisplayName = displayName
+			}
+			cached.RawName = rawName
+			cached.ClassName = rawClass
+			return cached
+		}
+	}
+
+	// Instant built-in SC 4.x lookup (works offline and in mock mode without blocking UI)
+	if builtIn, ok := lookupBuiltInShipSpec(displayName, rawName, rawClass); ok {
+		return builtIn
+	}
+
+	// Live FleetYards fallback for ships outside the built-in table
+	if len(slugs) > 0 && ctx != nil {
+		lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		if model, err := c.resolveModel(lookupCtx, slugs, scID, searchTerms); err == nil && model != nil {
+			spec := modelToSpec(model, rawName, rawClass)
+			if displayName != "" {
+				spec.DisplayName = displayName
+			}
+			c.writeSpecCache(slugs[0], spec)
+			return spec
+		}
+	}
+
+	return ShipSpec{
+		HasVehicle:  rawName != "" || rawClass != "",
+		DisplayName: displayName,
+		RawName:     rawName,
+		ClassName:   rawClass,
+		Source:      "UNKNOWN",
+	}
 }
 
 func (c *ShipSilhouetteCache) resolveModel(ctx context.Context, slugs []string, scID string, searchTerms []string) (*fyModel, error) {

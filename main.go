@@ -558,7 +558,30 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		log.Fatalf("Embed web FS error: %v", err)
 	}
 	mux.Handle("/", http.FileServer(http.FS(subFS)))
-	mux.Handle("/api/ship-image", NewShipSilhouetteCache(deps.CacheDir))
+	shipCache := NewShipSilhouetteCache(deps.CacheDir)
+	mux.Handle("/api/ship-image", shipCache)
+	mux.HandleFunc("/api/ship-spec", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		rawName := strings.TrimSpace(r.URL.Query().Get("name"))
+		rawClass := strings.TrimSpace(r.URL.Query().Get("class"))
+		displayName := ""
+		if rawName == "" && rawClass == "" {
+			hasVeh, disp, activeRaw, activeCls := deps.Hub.deck.ActiveShip()
+			if !hasVeh {
+				writeJSON(w, http.StatusOK, ShipSpec{HasVehicle: false, DisplayName: "NO VESSEL", Source: "NONE"})
+				return
+			}
+			displayName = disp
+			rawName = activeRaw
+			rawClass = activeCls
+		} else {
+			displayName = formatShipDisplayName(rawClass, rawName)
+		}
+		writeJSON(w, http.StatusOK, shipCache.LookupSpec(r.Context(), displayName, rawName, rawClass))
+	})
 
 	// ---- Stream Deck / MFD APIs ----
 	mux.HandleFunc("/api/deck/state", func(w http.ResponseWriter, r *http.Request) {
@@ -823,7 +846,18 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(w, http.StatusOK, MiningSalvageReference())
+		ref := MiningSalvageReference()
+		ref["rsSignatures"] = GetRSSignatureTable(deps.UEX)
+		writeJSON(w, http.StatusOK, ref)
+	})
+
+	mux.HandleFunc("/api/ops/decode-rs", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		rsVal, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("rs")))
+		writeJSON(w, http.StatusOK, DecodeRadarSignature(rsVal, deps.UEX))
 	})
 
 	mux.HandleFunc("/api/refinery", func(w http.ResponseWriter, r *http.Request) {

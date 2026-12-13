@@ -198,8 +198,15 @@
           </div>
         </div>
         <div class="dpane" id="pane-trade">
+          <div class="ov-card" style="margin-bottom:8px">
+            <div class="stick-title">
+              <span>QUICK RS SCANNER DECODER</span>
+              <input id="ovRsInput" type="text" inputmode="numeric" placeholder="Type RS (e.g. 6340)" style="width:150px;background:rgba(0,0,0,0.45);color:var(--accent);border:1px solid rgba(46,196,232,0.35);border-radius:5px;padding:3px 7px;font-family:var(--mono);font-size:12px;font-weight:700" oninput="decodeOverlayRS()" />
+            </div>
+            <div id="ovRsOut" style="font-size:11px;color:var(--muted)">Multiples: 2000=Salvage · 620=Gems · 3170=Quant · 3555=Taranite · 3600=Bexalite</div>
+          </div>
           <div class="ov-card">
-            <div class="stick-title"><span>TOP UEX HAULING ROUTES (174 SCU · 750k aUEC)</span><span id="ovUexSrc">--</span></div>
+            <div class="stick-title"><span id="ovTradeHead">TOP UEX HAULING ROUTES (174 SCU · 750k aUEC)</span><span id="ovUexSrc">--</span></div>
             <div id="ovRoutes"></div>
           </div>
         </div>
@@ -218,6 +225,9 @@
     let currentOverlayMode = 'mini';
     let currentDrawerPane = 'hosas';
     let lastHosasSig = '';
+    let ovShipSpec = null;
+    let ovLastShip = '';
+    let ovRsTimer = null;
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -378,8 +388,57 @@
       document.getElementById('rightBinds').innerHTML = renderStick('right', pressedR);
     }
 
+    function decodeOverlayRS() {
+      const inp = document.getElementById('ovRsInput');
+      const out = document.getElementById('ovRsOut');
+      if (!inp || !out) return;
+      const digits = (inp.value || '').replace(/\D+/g, '');
+      if (inp.value !== digits) inp.value = digits;
+      clearTimeout(ovRsTimer);
+      if (digits.length < 3) {
+        out.innerHTML = 'Multiples: 2000=Salvage · 620=Gems · 3170=Quant · 3555=Taranite · 3600=Bexalite';
+        return;
+      }
+      ovRsTimer = setTimeout(async () => {
+        try {
+          const r = await fetch(`/api/ops/decode-rs?rs=${encodeURIComponent(digits)}`);
+          if (!r.ok) return;
+          const d = await r.json();
+          const m = (d.matches || []).slice(0, 3);
+          if (!m.length) {
+            out.innerHTML = `<span class="val-warn">No single-type match for RS ${esc(digits)} (mixed cluster / ship)</span>`;
+            return;
+          }
+          out.innerHTML = m.map(x => `
+            <div class="ov-row">
+              <div><b>${x.nodeCount}× ${esc(x.name)}</b> <span style="color:var(--muted)">(${esc(x.category)}${x.exact ? '' : ' ~near'})</span></div>
+              <div class="mono val-ok">~${Math.round(x.estClusterValue).toLocaleString()} aUEC</div>
+            </div>
+          `).join('');
+        } catch {}
+      }, 90);
+    }
+
+    async function refreshOverlayShipSpec() {
+      try {
+        const r = await fetch('/api/ship-spec');
+        if (!r.ok) return;
+        ovShipSpec = await r.json();
+        if (currentDrawerPane === 'trade') loadQuickRoutes();
+      } catch {}
+    }
+
     async function loadQuickRoutes() {
-      const r = await fetch('/api/uex/routes?scu=174&budget=750000&max=10');
+      const scu = (ovShipSpec && ovShipSpec.cargoScu > 0) ? ovShipSpec.cargoScu : 174;
+      const budget = (opsData && opsData.uecTracked && opsData.currentUec >= 10000)
+        ? Math.floor(opsData.currentUec / 1000) * 1000
+        : 750000;
+      const head = document.getElementById('ovTradeHead');
+      if (head) {
+        const shipTag = (ovShipSpec && ovShipSpec.cargoScu > 0 && ovShipSpec.displayName) ? `${ovShipSpec.displayName} · ` : '';
+        head.textContent = `TOP UEX ROUTES (${shipTag}${scu} SCU · ${Math.round(budget / 1000)}k aUEC)`;
+      }
+      const r = await fetch(`/api/uex/routes?scu=${scu}&budget=${budget}&max=10`);
       if (!r.ok) return;
       const d = await r.json();
       document.getElementById('ovUexSrc').textContent = d.status.source;
@@ -397,7 +456,17 @@
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       if (wsDeck) { try { wsDeck.onclose = null; wsDeck.close(); } catch {} }
       wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
-      wsDeck.onmessage = (ev) => { try { renderDeck(JSON.parse(ev.data)); } catch {} };
+      wsDeck.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          renderDeck(d);
+          const shipKey = d.hasVehicle ? (d.shipName || '') : '';
+          if (shipKey !== ovLastShip) {
+            ovLastShip = shipKey;
+            refreshOverlayShipSpec();
+          }
+        } catch {}
+      };
       wsDeck.onclose = () => setTimeout(connectDeckWS, 2000);
     }
 
@@ -441,7 +510,12 @@
         fetch('/api/ops/state'),
       ]);
       if (bRes.ok) { const b = await bRes.json(); profile = b.profile; if (b.live) liveJoy = b.live; renderHosas(); }
-      if (dRes.ok) renderDeck(await dRes.json());
+      if (dRes.ok) {
+        const d = await dRes.json();
+        renderDeck(d);
+        ovLastShip = d.hasVehicle ? (d.shipName || '') : '';
+        refreshOverlayShipSpec();
+      }
       if (oRes.ok) renderOps(await oRes.json());
       connectAll();
     })();

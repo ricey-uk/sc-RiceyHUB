@@ -159,6 +159,7 @@ type DeckStateTracker struct {
 	lastJSON       []byte
 	dirty          bool
 	lastShipKey    string
+	lastShipClass  string
 	lastH2Pct      *int
 	lastQTPct      *int
 	lastGMax       float64
@@ -234,6 +235,13 @@ func (d *DeckStateTracker) SnapshotJSON() []byte {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return append([]byte(nil), d.lastJSON...)
+}
+
+// ActiveShip returns the currently piloted vessel's metadata for cargo/spec lookup.
+func (d *DeckStateTracker) ActiveShip() (hasVeh bool, displayName, rawName, className string) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.snap.HasVehicle, d.snap.ShipName, d.lastShipKey, d.lastShipClass
 }
 
 // UpdateMeta updates connection/mode metadata and returns the new JSON if changed.
@@ -541,6 +549,7 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 		d.lastGMax = 0
 		d.lastMasterMode = "SCM"
 	}
+	d.lastShipClass = cls
 	if d.lastMasterMode == "" {
 		d.lastMasterMode = "SCM"
 	}

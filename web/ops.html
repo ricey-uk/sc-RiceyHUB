@@ -197,6 +197,58 @@
     .tier-A { background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--accent); }
     .tier-B { background: color-mix(in srgb, var(--warn) 25%, transparent); color: var(--warn); }
     .tier-C { background: rgba(255,255,255,0.1); color: var(--muted); }
+
+    /* Auto-SCU active ship sync bar */
+    .ship-sync-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 8px 11px; border-radius: 8px;
+      background: color-mix(in srgb, var(--accent) 8%, var(--bg-card));
+      border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+      font-family: var(--mono); font-size: 11px;
+    }
+    .ship-sync-info { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .ship-sync-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+    /* RS Radar Signature Decoder (touchscreen-friendly for Chromebook) */
+    .rs-layout { display: grid; grid-template-columns: 270px 1fr; gap: 12px; align-items: start; }
+    @media (max-width: 820px) { .rs-layout { grid-template-columns: 1fr; } }
+    .rs-input-row { display: flex; gap: 6px; align-items: stretch; }
+    .rs-input {
+      flex: 1; font-family: var(--mono); font-size: 20px; font-weight: 800;
+      letter-spacing: 0.08em; text-align: right; padding: 8px 10px;
+      background: var(--bg-void); color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 7px;
+      min-width: 0;
+    }
+    .rs-pad {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px;
+    }
+    .rs-key {
+      background: var(--bg-card); color: var(--text);
+      border: 1px solid rgba(255,255,255,0.14); border-radius: 7px;
+      padding: 11px 6px; font-family: var(--mono); font-size: 15px; font-weight: 800;
+      cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+      transition: transform .05s, border-color .12s, background .12s;
+    }
+    .rs-key:hover { border-color: var(--accent); color: var(--accent); }
+    .rs-key:active { transform: scale(0.95); background: color-mix(in srgb, var(--accent) 18%, var(--bg-card)); }
+    .rs-key.fn { font-size: 12px; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+    .rs-key.clr { font-size: 12px; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+
+    .rs-results { display: flex; flex-direction: column; gap: 8px; min-height: 150px; }
+    .rs-match {
+      background: var(--bg-card); border: 1px solid rgba(255,255,255,0.1);
+      border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .rs-match.tier-S-card { border-left-color: var(--ok); }
+    .rs-match.tier-A-card { border-left-color: var(--accent); }
+    .rs-match.tier-B-card { border-left-color: var(--warn); }
+    .rs-match.near { opacity: 0.85; border-style: dashed; }
+    .rs-match-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .rs-match-title { font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .rs-match-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
+
     .toast {
       position: fixed; bottom: 16px; right: 16px; padding: 9px 14px; border-radius: 8px;
       background: var(--bg-card); border: 1px solid var(--accent); color: var(--text);
@@ -347,6 +399,16 @@
           <input id="uexKeyInput" type="password" placeholder="Paste UEX Corp 2.0 API key..." style="min-width:260px" />
           <button class="btn sm primary" onclick="saveUEXKey()">Save &amp; Sync</button>
         </div>
+        <div class="ship-sync-bar">
+          <div class="ship-sync-info">
+            <span class="pill accent" id="activeShipBadge">SHIP: DETECTING...</span>
+            <span id="activeShipSpecMeta" style="color:var(--muted)">Waiting for telemetry or ship spec...</span>
+          </div>
+          <div class="ship-sync-actions">
+            <button class="btn sm ok" id="autoScuToggle" onclick="toggleAutoScu()">AUTO-SCU: ON</button>
+            <button class="btn sm" id="useWalletBtn" onclick="syncWalletBudget()" title="Set trade budget to your live aUEC wallet balance">Use Wallet</button>
+          </div>
+        </div>
         <div class="filter-row">
           <div class="field">
             <label>Cargo Capacity (SCU)</label>
@@ -376,8 +438,9 @@
         <div class="ship-chips">
           <span style="font-size:11px;color:var(--muted);align-self:center">Ship presets:</span>
           <span class="chip" onclick="setShipScu(46)">Cutlass 46</span>
+          <span class="chip" onclick="setShipScu(64)">C1 Spirit 64</span>
           <span class="chip" onclick="setShipScu(72)">Corsair 72</span>
-          <span class="chip" onclick="setShipScu(114)">Zeus CL 128</span>
+          <span class="chip" onclick="setShipScu(128)">Zeus CL 128</span>
           <span class="chip" onclick="setShipScu(174)">Taurus 174</span>
           <span class="chip" onclick="setShipScu(224)">Starlancer MAX 224</span>
           <span class="chip" onclick="setShipScu(576)">Caterpillar 576</span>
@@ -407,10 +470,64 @@
 
     <!-- VIEW 4: MINING & SALVAGE HELPER -->
     <div class="view" id="view-mining">
+      <!-- RS Radar Signature Decoder Card -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Radar Signature (RS) Ping Decoder · SC 4.x</span>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span style="font-size:11px;color:var(--muted)">Tap a scanner RS value to identify Salvage Panels, ROC Gems, 4.x Ores &amp; Rock Clusters + live UEX value</span>
+          </div>
+        </div>
+        <div class="rs-layout">
+          <div>
+            <div class="rs-input-row">
+              <input id="rsInput" class="rs-input" type="text" inputmode="numeric" placeholder="e.g. 6340" oninput="onRsInput()" onkeydown="if(event.key==='Escape') rsClear()" />
+            </div>
+            <div class="rs-pad">
+              <button class="rs-key" onclick="rsTap('7')">7</button>
+              <button class="rs-key" onclick="rsTap('8')">8</button>
+              <button class="rs-key" onclick="rsTap('9')">9</button>
+              <button class="rs-key" onclick="rsTap('4')">4</button>
+              <button class="rs-key" onclick="rsTap('5')">5</button>
+              <button class="rs-key" onclick="rsTap('6')">6</button>
+              <button class="rs-key" onclick="rsTap('1')">1</button>
+              <button class="rs-key" onclick="rsTap('2')">2</button>
+              <button class="rs-key" onclick="rsTap('3')">3</button>
+              <button class="rs-key" onclick="rsTap('0')">0</button>
+              <button class="rs-key fn" onclick="rsTap('00')">00</button>
+              <button class="rs-key fn" onclick="rsBack()">⌫</button>
+              <button class="rs-key clr" style="grid-column:span 3;padding:8px" onclick="rsClear()">CLEAR</button>
+            </div>
+            <div class="ship-chips" style="margin-top:8px">
+              <span class="chip" onclick="rsPreset(2000)">2000 Panel</span>
+              <span class="chip" onclick="rsPreset(8000)">8000 4×Panel</span>
+              <span class="chip" onclick="rsPreset(3170)">3170 Quant</span>
+              <span class="chip" onclick="rsPreset(6340)">6340 2×Quant</span>
+              <span class="chip" onclick="rsPreset(3555)">3555 Taranite</span>
+              <span class="chip" onclick="rsPreset(3600)">3600 Bexalite</span>
+              <span class="chip" onclick="rsPreset(3100)">3100 5×Gems</span>
+              <span class="chip" onclick="rsPreset(5100)">5100 3×C-Type</span>
+            </div>
+          </div>
+
+          <div class="rs-results" id="rsResults">
+            <div style="color:var(--muted);padding:12px;background:var(--bg-card);border-radius:8px;font-size:12px">
+              Enter or tap an in-game scanner <b>RS</b> ping value on the left.<br/><br/>
+              <b>Quick mental rules:</b><br/>
+              • Multiples of <b>2,000</b> → Salvage Panels (RMC)<br/>
+              • Multiples of <b>620</b> → ROC / Hand Gemstones (Hadanite)<br/>
+              • Multiples of <b>3,170 / 3,555 / 3,600</b> → Quantainium / Taranite / Bexalite<br/>
+              • Multiples of <b>1,700–1,950</b> → Space Asteroid &amp; Surface Rock clusters
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="two-col">
         <div class="card">
           <div class="card-head">
             <span class="card-title">Ore &amp; Salvage Payout Calculator</span>
+            <span class="chip" id="miningShipBayChip" style="display:none" onclick="applyMiningShipBay()">--</span>
           </div>
           <div class="filter-row">
             <div class="field" style="flex:1;min-width:150px">
@@ -464,7 +581,13 @@
 
   <script>
     let ops = null;
-    let miningRef = { materials: [], methods: [], stations: [] };
+    let miningRef = { materials: [], methods: [], stations: [], rsSignatures: [] };
+    let activeShipSpec = null;
+    let lastDeckShipName = '';
+    let autoScuEnabled = localStorage.getItem('sc_ops_auto_scu') !== '0';
+    let rsDecodeTimer = null;
+    let wsOps = null;
+    let wsDeck = null;
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -651,6 +774,203 @@
       if (r.ok) { ops = await r.json(); renderOps(); toast('Session counters reset'); }
     }
 
+    // ---- Auto-SCU & Active Ship Spec Sync ----
+    function renderAutoScuToggle() {
+      const btn = document.getElementById('autoScuToggle');
+      if (!btn) return;
+      btn.textContent = autoScuEnabled ? 'AUTO-SCU: ON' : 'AUTO-SCU: OFF';
+      btn.className = 'btn sm ' + (autoScuEnabled ? 'ok' : '');
+    }
+
+    function toggleAutoScu() {
+      autoScuEnabled = !autoScuEnabled;
+      localStorage.setItem('sc_ops_auto_scu', autoScuEnabled ? '1' : '0');
+      renderAutoScuToggle();
+      if (autoScuEnabled && activeShipSpec && activeShipSpec.cargoScu > 0) {
+        document.getElementById('tradeScu').value = activeShipSpec.cargoScu;
+        loadRoutes();
+        toast(`Auto-SCU synced to ${activeShipSpec.displayName} (${activeShipSpec.cargoScu} SCU)`);
+      }
+    }
+
+    function syncWalletBudget() {
+      if (!ops || !ops.uecTracked || !ops.currentUec || ops.currentUec <= 0) {
+        toast('No live aUEC wallet balance available yet');
+        return;
+      }
+      const rounded = Math.max(1000, Math.floor(ops.currentUec / 1000) * 1000);
+      document.getElementById('tradeBudget').value = rounded;
+      loadRoutes();
+      toast(`Trade budget set to ${fmtUEC(rounded)} aUEC`);
+    }
+
+    function applyMiningShipBay() {
+      if (!activeShipSpec) return;
+      const bay = activeShipSpec.oreScu || activeShipSpec.salvageScu || activeShipSpec.cargoScu || 0;
+      if (bay > 0) {
+        document.getElementById('calcScu').value = bay;
+        document.getElementById('refScu').value = bay;
+        updateCalc();
+        toast(`Loaded ${activeShipSpec.displayName} capacity (${bay} SCU)`);
+      }
+    }
+
+    function renderActiveShipSpec(spec, triggerRouteRefresh) {
+      activeShipSpec = spec;
+      const badge = document.getElementById('activeShipBadge');
+      const meta = document.getElementById('activeShipSpecMeta');
+      const miningChip = document.getElementById('miningShipBayChip');
+      if (!spec || !spec.hasVehicle) {
+        if (badge) badge.textContent = 'SHIP: NO VESSEL';
+        if (meta) meta.textContent = 'Board a ship to auto-sync cargo SCU';
+        if (miningChip) miningChip.style.display = 'none';
+        return;
+      }
+
+      if (badge) badge.textContent = `SHIP: ${spec.displayName || 'VESSEL'}`;
+      const parts = [];
+      if (spec.role) parts.push(spec.role);
+      if (spec.cargoScu > 0) parts.push(`${spec.cargoScu} SCU cargo`);
+      else parts.push('0 SCU (Combat/Snub — keeping manual SCU)');
+      if (spec.oreScu > 0) parts.push(`${spec.oreScu} SCU ore bags`);
+      if (spec.salvageScu > 0) parts.push(`${spec.salvageScu} SCU salvage`);
+      if (spec.source && spec.source !== 'NONE') parts.push(spec.source);
+      if (meta) meta.textContent = parts.join(' · ');
+
+      const bay = spec.oreScu || spec.salvageScu || spec.cargoScu || 0;
+      if (miningChip) {
+        if (bay > 0) {
+          miningChip.textContent = `Use ${spec.displayName} (${bay} SCU)`;
+          miningChip.style.display = '';
+        } else {
+          miningChip.style.display = 'none';
+        }
+      }
+
+      if (autoScuEnabled && spec.cargoScu > 0) {
+        const scuInput = document.getElementById('tradeScu');
+        if (scuInput && String(scuInput.value) !== String(spec.cargoScu)) {
+          scuInput.value = spec.cargoScu;
+          if (triggerRouteRefresh) loadRoutes();
+        }
+      }
+    }
+
+    async function refreshActiveShipSpec(triggerRouteRefresh) {
+      try {
+        const r = await fetch('/api/ship-spec');
+        if (!r.ok) return;
+        const spec = await r.json();
+        renderActiveShipSpec(spec, triggerRouteRefresh);
+      } catch {}
+    }
+
+    // ---- RS Radar Signature Decoder ----
+    function rsTap(ch) {
+      const inp = document.getElementById('rsInput');
+      if (!inp) return;
+      const cur = (inp.value || '').replace(/\D+/g, '');
+      if (cur.length >= 6) return;
+      inp.value = cur + ch;
+      onRsInput();
+    }
+    function rsBack() {
+      const inp = document.getElementById('rsInput');
+      if (!inp) return;
+      inp.value = (inp.value || '').slice(0, -1);
+      onRsInput();
+    }
+    function rsClear() {
+      const inp = document.getElementById('rsInput');
+      if (!inp) return;
+      inp.value = '';
+      onRsInput();
+    }
+    function rsPreset(val) {
+      const inp = document.getElementById('rsInput');
+      if (!inp) return;
+      inp.value = String(val);
+      onRsInput();
+    }
+    function onRsInput() {
+      const inp = document.getElementById('rsInput');
+      const digits = (inp.value || '').replace(/\D+/g, '');
+      if (inp.value !== digits) inp.value = digits;
+      clearTimeout(rsDecodeTimer);
+      if (!digits || digits.length < 3) {
+        document.getElementById('rsResults').innerHTML = `
+          <div style="color:var(--muted);padding:12px;background:var(--bg-card);border-radius:8px;font-size:12px">
+            Enter or tap an in-game scanner <b>RS</b> ping value (3+ digits) to decode.<br/><br/>
+            <b>Quick mental rules:</b><br/>
+            • Multiples of <b>2,000</b> → Salvage Panels (RMC)<br/>
+            • Multiples of <b>620</b> → ROC / Hand Gemstones (Hadanite)<br/>
+            • Multiples of <b>3,170 / 3,555 / 3,600</b> → Quantainium / Taranite / Bexalite<br/>
+            • Multiples of <b>1,700–1,950</b> → Space Asteroid &amp; Surface Rock clusters
+          </div>`;
+        return;
+      }
+      rsDecodeTimer = setTimeout(() => decodeRS(parseInt(digits, 10)), 80);
+    }
+
+    function sendRsToCalc(materialName, estScu) {
+      const sel = document.getElementById('calcMat');
+      const idx = (miningRef.materials || []).findIndex(m =>
+        m.name.toLowerCase() === String(materialName || '').toLowerCase() ||
+        m.name.toLowerCase().includes(String(materialName || '').toLowerCase()) ||
+        String(materialName || '').toLowerCase().includes(m.name.toLowerCase())
+      );
+      if (idx >= 0 && sel) sel.value = String(idx);
+      if (estScu > 0) document.getElementById('calcScu').value = Math.max(1, Math.round(estScu));
+      updateCalc();
+      toast(`Loaded ${materialName} (~${Math.round(estScu)} SCU) into Payout Calculator`);
+    }
+
+    async function decodeRS(val) {
+      const box = document.getElementById('rsResults');
+      if (!val || val < 400) return;
+      try {
+        const r = await fetch(`/api/ops/decode-rs?rs=${encodeURIComponent(val)}`);
+        if (!r.ok) return;
+        const d = await r.json();
+        const matches = d.matches || [];
+        if (!matches.length) {
+          box.innerHTML = `<div style="color:var(--warn);padding:12px;background:var(--bg-card);border-radius:8px;font-size:12px">
+            No single-type RS match for <b>${val.toLocaleString()}</b>.<br/>
+            <span style="color:var(--muted)">Mixed rock clusters, ships, or stations combine multiple signatures — try scanning closer to isolate individual rocks.</span>
+          </div>`;
+          return;
+        }
+        box.innerHTML = matches.map(m => {
+          const nodeLbl = m.category === 'Salvage' ? (m.nodeCount === 1 ? 'panel' : 'panels')
+            : (m.category === 'Gem' ? (m.nodeCount === 1 ? 'gem' : 'gems') : (m.nodeCount === 1 ? 'rock' : 'rocks'));
+          const exactPill = m.exact
+            ? '<span class="pill ok" style="padding:1px 6px;font-size:10px">EXACT</span>'
+            : `<span class="pill warn" style="padding:1px 6px;font-size:10px">NEAR (${m.delta > 0 ? '+' : ''}${m.delta})</span>`;
+          return `
+            <div class="rs-match tier-${esc(m.tier)}-card ${m.exact ? '' : 'near'}">
+              <div class="rs-match-top">
+                <div class="rs-match-title">
+                  <span class="tier tier-${esc(m.tier)}">${esc(m.tier)}</span>
+                  <span>${m.nodeCount}× ${esc(m.name)}</span>
+                  ${exactPill}
+                  <span class="pill" style="padding:1px 6px;font-size:10px">${esc(m.category)}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="profit" style="font-family:var(--mono);font-size:13px">~${fmtUEC(m.estClusterValue)} aUEC</span>
+                  ${m.material ? `<button class="btn sm" onclick="sendRsToCalc('${esc(m.material)}', ${Number(m.estClusterScu || 0)})">→ Calc</button>` : ''}
+                </div>
+              </div>
+              <div class="rs-match-meta">
+                <span>Base: <b>${m.baseRs.toLocaleString()}</b> × ${m.nodeCount} = ${m.expectedRs.toLocaleString()}</span>
+                <span>Est. Yield: <b>~${m.estClusterScu} SCU</b> (${nodeLbl})</span>
+                <span>Price: <b>${fmtUEC(m.valuePerSCU)}/SCU</b> (${esc(m.priceSource)})</span>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">${esc(m.notes)}</div>
+            </div>`;
+        }).join('');
+      } catch {}
+    }
+
     // ---- UEX Trade ----
     function setShipScu(scu) {
       document.getElementById('tradeScu').value = scu;
@@ -756,8 +1076,9 @@
 
     function connectOpsWS() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${location.host}/ws/ops`);
-      ws.onmessage = (ev) => {
+      if (wsOps) { try { wsOps.onclose = null; wsOps.close(); } catch {} }
+      wsOps = new WebSocket(`${proto}//${location.host}/ws/ops`);
+      wsOps.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'ops' && msg.data) {
@@ -766,7 +1087,24 @@
           }
         } catch {}
       };
-      ws.onclose = () => setTimeout(connectOpsWS, 2000);
+      wsOps.onclose = () => setTimeout(connectOpsWS, 2000);
+    }
+
+    function connectDeckWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      if (wsDeck) { try { wsDeck.onclose = null; wsDeck.close(); } catch {} }
+      wsDeck = new WebSocket(`${proto}//${location.host}/ws/deck`);
+      wsDeck.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          const shipKey = (d.hasVehicle ? (d.shipName || '') : '');
+          if (shipKey !== lastDeckShipName) {
+            lastDeckShipName = shipKey;
+            refreshActiveShipSpec(true);
+          }
+        } catch {}
+      };
+      wsDeck.onclose = () => setTimeout(connectDeckWS, 2500);
     }
 
     window.addEventListener('message', (ev) => {
@@ -784,11 +1122,16 @@
     });
 
     (async () => {
+      renderAutoScuToggle();
       await loadMiningRef();
-      const r = await fetch('/api/ops/state');
-      if (r.ok) { ops = await r.json(); renderOps(); }
+      const [oRes] = await Promise.all([
+        fetch('/api/ops/state'),
+        refreshActiveShipSpec(false),
+      ]);
+      if (oRes.ok) { ops = await oRes.json(); renderOps(); }
       loadRoutes();
       connectOpsWS();
+      connectDeckWS();
     })();
   </script>
 </body>
