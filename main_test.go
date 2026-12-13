@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestUnifiedInputDryRunAndModifiers(t *testing.T) {
@@ -734,6 +736,115 @@ func TestUEXTradeDemandCap(t *testing.T) {
 	}
 	if routes[0].UnitsSCU != 40 {
 		t.Fatalf("expected UnitsSCU capped at terminal demand 40, got %d", routes[0].UnitsSCU)
+	}
+}
+
+func TestMockModeWebSocketsEndToEnd(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	km := DefaultKeyMap()
+	u, err := NewUnifiedInput("dry-run", true, km)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+
+	hub := NewHub(u.BackendName(), km)
+	ops := NewOpsManager("", filepath.Join(t.TempDir(), "ref.json"), true, func(s OpsSnapshot) {
+		hub.BroadcastOps(s)
+	})
+	hub.AttachOps(ops)
+	store := NewProfileStore(filepath.Join(t.TempDir(), "hosas.json"), u)
+	uex := NewUEXClient("", "", t.TempDir())
+	mockGen := NewMockTelemetry()
+	go mockGen.Run(ctx, hub)
+
+	mux := newAppMux(ctx, AppDeps{
+		Hub:      hub,
+		MockGen:  mockGen,
+		Injector: u,
+		Store:    store,
+		Ops:      ops,
+		UEX:      uex,
+		CacheDir: t.TempDir(),
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	// 1. /ws telemetry stream receives mock _meta + vehicle frame
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws", nil)
+	if err != nil {
+		t.Fatalf("dial /ws failed: %v", err)
+	}
+	defer wsConn.Close()
+	_ = wsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+
+	gotMockMeta := false
+	gotVehicle := false
+	for i := 0; i < 12 && !(gotMockMeta && gotVehicle); i++ {
+		_, data, err := wsConn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read /ws message %d failed: %v", i, err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatalf("invalid JSON from /ws: %v", err)
+		}
+		if meta, ok := m["_meta"].(map[string]any); ok {
+			if meta["mode"] == "mock" && meta["connected"] == true {
+				gotMockMeta = true
+			}
+		}
+		if _, ok := m["vehicle"].(map[string]any); ok {
+			gotVehicle = true
+		}
+	}
+	if !gotMockMeta || !gotVehicle {
+		t.Fatalf("expected mock _meta and vehicle frame on /ws, got meta=%v vehicle=%v", gotMockMeta, gotVehicle)
+	}
+
+	// 2. /ws/deck receives connected mock snapshot with shipName
+	deckConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/deck", nil)
+	if err != nil {
+		t.Fatalf("dial /ws/deck failed: %v", err)
+	}
+	defer deckConn.Close()
+	_ = deckConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+
+	gotDeckShip := false
+	for i := 0; i < 6 && !gotDeckShip; i++ {
+		_, data, err := deckConn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read /ws/deck failed: %v", err)
+		}
+		var ds DeckStateSnapshot
+		if err := json.Unmarshal(data, &ds); err != nil {
+			t.Fatalf("invalid JSON from /ws/deck: %v", err)
+		}
+		if ds.Mode == "mock" && ds.Connected && strings.Contains(ds.ShipName, "GLADIUS") {
+			gotDeckShip = true
+		}
+	}
+	if !gotDeckShip {
+		t.Fatalf("expected mock GLADIUS snapshot on /ws/deck")
+	}
+
+	// 3. /ws/ops receives initial ops snapshot
+	opsConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/ops", nil)
+	if err != nil {
+		t.Fatalf("dial /ws/ops failed: %v", err)
+	}
+	defer opsConn.Close()
+	_ = opsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, opsData, err := opsConn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read /ws/ops failed: %v", err)
+	}
+	if !strings.Contains(string(opsData), `"type":"ops"`) {
+		t.Fatalf("unexpected /ws/ops payload: %s", string(opsData))
 	}
 }
 

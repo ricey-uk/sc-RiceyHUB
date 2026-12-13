@@ -2902,7 +2902,6 @@
       ['fallbackConvergenceDistance', 'FALLBACK CONV']
     ];
 
-    let lastPowerSig = '';
     function renderPowerMatrix(power) {
       const sig = POWER_CHANNELS.map(([key]) => (power && power[key]) ? '1' : '0').join('');
       if (sig === lastPowerSig) return;
@@ -2925,7 +2924,6 @@
       if (cntEl) cntEl.textContent = `${onlineCount} / ${POWER_CHANNELS.length}`;
     }
 
-    let lastIfcsSig = '';
     function renderIfcsMatrix(settings) {
       let sig = '';
       if (settings) {
@@ -2993,7 +2991,6 @@
       }).join('');
     }
 
-    let lastWeaponsSig = '';
     function renderWeapons(w) {
       const ws = (w && w.settings) || {};
       const weps = (w && Array.isArray(w.weapons)) ? w.weapons : [];
