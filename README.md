@@ -71,7 +71,7 @@
 
 ### 1. Build & Run
 
-Requires **Go 1.24+** (`sudo pacman -S go` on Arch/CachyOS).
+Requires **Go 1.27+** (see `go.mod`) (`sudo pacman -S go` on Arch/CachyOS).
 
 ```bash
 go build -ldflags="-s -w" -o sc-riceyhub .
@@ -86,7 +86,7 @@ go build -ldflags="-s -w" -o sc-riceyhub .
 ./sc-riceyhub -overlay -overlay-monitor DP-1
 ```
 
-Open **`http://127.0.0.1:8080`** locally, or **`http://<LAN-IP>:8080`** on a Chromebook/tablet.
+Open **`http://127.0.0.1:8080`** locally. For a Chromebook or tablet, open the `http://<LAN-IP>:8080/?token=...` URL printed at startup. The first visit stores the token in a cookie, so you only need the long URL once per device. See [Network access](#network-access).
 
 ### 2. Desktop GPWS Voice Setup (Optional)
 
@@ -162,10 +162,31 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 | `-profile` | `data/hosas.local.json` | Saved VKB HOSAS profile JSON |
 | `-refinery` | `data/refinery.local.json` | Persistent refinery work orders JSON |
 | `-uex-key` | `$UEX_API_KEY` | Optional UEX Corp 2.0 API key (can also be saved in the UI) |
+| `-token` | `$SC_HUB_TOKEN` | Shared token for non-loopback clients (default: generated) |
+| `-token-file` | `data/token.local.json` | Where the generated token is stored |
+| `-no-auth` | `false` | Turn the LAN token check off (Host/Origin checks stay on) |
+| `-allow-host` | *(none)* | Extra `Host` names clients may use, comma-separated |
+| `-keymap` | `keymap.json` | MFD touch / Stream Deck keymap |
+| `-settings` | `data/settings.local.json` | Local settings (saved UEX key) |
+| `-service` | `sc.game.telemetry.v1.GameTelemetryService` | gRPC service name |
+| `-method` | `TelemetryStream` | gRPC server-streaming method name |
+| `-cache-dir` | `ship-cache` | Cached ship silhouettes |
+| `-uex-cache` | `uex-cache` | Cached UEX commodity prices |
 | `-overlay` | `false` | Auto-launch `overlay/sc-ricey-overlay.py` |
 | `-overlay-monitor` | *(primary)* | Wayland monitor connector for the overlay (e.g. `DP-1`, `DP-2`) |
 
 ---
+
+## Network access
+
+The server can press keys on your PC through `/dev/uinput`, so it does not trust every request.
+
+- **Loopback** (`127.0.0.1`) clients are trusted. This covers the overlay, the StreamController plugin and your local browser.
+- **Other machines** need the access token. It is generated on first run and saved to `data/token.local.json` (mode `0600`). Set your own with `-token` or `SC_HUB_TOKEN`. Pass it as `?token=...` (stored in a cookie), an `X-Hub-Token` header, or `Authorization: Bearer ...`.
+- **Web pages on other sites** cannot drive the Hub even if you have it open: requests whose `Origin` differs from the `Host` they were sent to are refused, and so are unknown `Host` names. If you reach the Hub by a hostname rather than an IP (for example `cockpit.local`), add it with `-allow-host`.
+- The token travels over plain HTTP, so only use this on a network you trust. To keep the Hub off the LAN entirely, run with `-listen 127.0.0.1:8080`.
+- `-no-auth` turns the token check off. The Host and Origin checks stay on.
+- The HOSAS "save XML to disk" button only writes into an existing Star Citizen `.../Controls/Mappings` folder.
 
 ## Testing & Verification
 

@@ -567,7 +567,7 @@ type AppDeps struct {
 
 func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 	upgrader := websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
+		CheckOrigin: originAllowed,
 	}
 
 	mux := http.NewServeMux()
@@ -697,7 +697,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		var req struct {
 			ID string `json:"id"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.ID == "" {
 			http.Error(w, "preset id required", http.StatusBadRequest)
 			return
 		}
@@ -810,24 +810,19 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		var req struct {
 			Dir string `json:"dir"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Dir) == "" {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || strings.TrimSpace(req.Dir) == "" {
 			http.Error(w, "target directory required", http.StatusBadRequest)
 			return
 		}
-		dir := strings.TrimSpace(req.Dir)
-		if strings.HasPrefix(dir, "~/") {
-			if home, err := os.UserHomeDir(); err == nil {
-				dir = filepath.Join(home, dir[2:])
-			}
+		dir, err := resolveExportDir(req.Dir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		p := deps.Store.Get()
 		xmlBytes, err := ExportSCXML(p)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			http.Error(w, "cannot create directory: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 		fullPath := filepath.Join(dir, SCExportFilename(p.Name))
@@ -982,7 +977,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		var req struct {
 			ID string `json:"id"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.ID == "" {
 			http.Error(w, "job id required", http.StatusBadRequest)
 			return
 		}
@@ -1002,7 +997,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		var req struct {
 			ID string `json:"id"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.ID == "" {
 			http.Error(w, "job id required", http.StatusBadRequest)
 			return
 		}
@@ -1030,7 +1025,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		var req struct {
 			Mode string `json:"mode"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 			http.Error(w, "invalid mode JSON", http.StatusBadRequest)
 			return
 		}
@@ -1129,6 +1124,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		if err != nil {
 			return
 		}
+		conn.SetReadLimit(wsReadLimit)
 		client := &wsClient{conn: conn}
 		deps.Hub.AddDeck(client)
 		defer deps.Hub.RemoveDeck(client)
@@ -1158,6 +1154,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		if err != nil {
 			return
 		}
+		conn.SetReadLimit(wsReadLimit)
 		client := &wsClient{conn: conn}
 		deps.Hub.AddJoy(client)
 		defer deps.Hub.RemoveJoy(client)
@@ -1175,6 +1172,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 			return
 		}
 		isOverlay := strings.EqualFold(r.URL.Query().Get("client"), "overlay")
+		conn.SetReadLimit(wsReadLimit)
 		client := &wsClient{conn: conn}
 		deps.Hub.AddOps(client, isOverlay)
 		defer deps.Hub.RemoveOps(client)
@@ -1203,6 +1201,7 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		if err != nil {
 			return
 		}
+		conn.SetReadLimit(wsReadLimit)
 		client := &wsClient{conn: conn}
 		deps.Hub.Add(client)
 		defer deps.Hub.Remove(client)
@@ -1251,9 +1250,27 @@ func main() {
 	audioEnabled := flag.Bool("audio", true, "Enable Linux desktop GPWS voice & cockpit audio alerts (PipeWire/PulseAudio)")
 	audioCacheDir := flag.String("audio-cache", "audio-cache", "Directory for cached synthesized tones and TTS callouts")
 	voiceModel := flag.String("voice-model", "", "Optional path to a Piper .onnx voice model for neural ship-computer voice")
+	tokenFlag := flag.String("token", os.Getenv("SC_HUB_TOKEN"), "Shared token for non-loopback clients (default: generated and saved to -token-file)")
+	tokenPath := flag.String("token-file", "data/token.local.json", "Where the generated LAN access token is stored")
+	noAuth := flag.Bool("no-auth", false, "Disable the LAN token check (Host/Origin checks stay on)")
+	allowHosts := flag.String("allow-host", "", "Comma-separated extra Host names clients may use (for example a mDNS name)")
 	launchOverlay := flag.Bool("overlay", false, "Auto-launch the native KDE Plasma Wayland overlay runner")
 	overlayMonitor := flag.String("overlay-monitor", "", "Optional Wayland monitor connector for the overlay (e.g. DP-1, DP-2)")
 	flag.Parse()
+
+	lanToken := strings.TrimSpace(*tokenFlag)
+	switch {
+	case *noAuth:
+		lanToken = ""
+		log.Println("WARNING: -no-auth set; anyone who can reach the listen address can send keystrokes")
+	case lanToken == "":
+		t, err := loadOrCreateToken(*tokenPath)
+		if err != nil {
+			log.Fatalf("Failed to prepare LAN access token: %v", err)
+		}
+		lanToken = t
+	}
+	guard := newAccessGuard(lanToken, *allowHosts)
 
 	km, loadedFromFile, err := LoadKeyMap(*keymapPath)
 	if err != nil {
@@ -1346,8 +1363,11 @@ func main() {
 	})
 
 	srv := &http.Server{
-		Addr:    *listenAddr,
-		Handler: mux,
+		Addr:              *listenAddr,
+		Handler:           guard.Wrap(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	_, port, _ := net.SplitHostPort(*listenAddr)
@@ -1358,7 +1378,11 @@ func main() {
 	fmt.Printf("SC-RiceyHUB Unified Cockpit Suite listening on http://127.0.0.1:%s\n", port)
 	fmt.Printf("  HUD Overlay Page: http://127.0.0.1:%s/overlay.html\n", port)
 	for _, ip := range detectLANIPs() {
-		fmt.Printf("  Second-Screen / Chromebook: http://%s:%s/\n", ip, port)
+		if lanToken != "" {
+			fmt.Printf("  Second-Screen / Chromebook: http://%s:%s/?token=%s\n", ip, port, lanToken)
+		} else {
+			fmt.Printf("  Second-Screen / Chromebook: http://%s:%s/\n", ip, port)
+		}
 	}
 
 	// Optional native KDE Wayland overlay auto-launch
