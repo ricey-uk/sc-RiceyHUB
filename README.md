@@ -121,7 +121,17 @@ To add the **HUB-exclusive Ops & Wayland Overlay keys** (`OVERLAY` toggle, **Ses
 
 Restart StreamController to load **`SC-RiceyHUB Ops & Overlay`** (`SC-RiceyHUB Ops.json`), or drag its **Wayland Overlay Toggle** and **HUB Ops Tile** actions directly onto any **`SC-RiceyStreamDeck`** page.
 
-### 5. Linux Permissions (`/dev/uinput` & VKB Sticks)
+### 5. Linux Desktop Launcher & Shortcut Icon (Optional)
+
+Install the bundled SC-RiceyHUB icon (`assets/icons/sc-riceyhub.{png,svg}`) and application menu launcher (with right-click actions for **Wayland Overlay**, **Demo / Mock Mode**, and **Open Web Cockpit**):
+
+```bash
+./desktop/install-desktop.sh
+# Add --desktop to also create a clickable ~/Desktop/SC-RiceyHUB.desktop shortcut:
+./desktop/install-desktop.sh --desktop
+```
+
+### 6. Linux Permissions (`/dev/uinput` & VKB Sticks)
 
 For live virtual keyboard keystrokes and `/dev/input/event*` VKB monitoring without `sudo`:
 
