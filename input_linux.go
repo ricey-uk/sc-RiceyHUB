@@ -209,10 +209,20 @@ func (u *UnifiedInput) Trigger(action string) (string, error) {
 		return u.emitLocked(uinputEvSyn, uinputSyn, 0)
 	}
 
+	// Keys still down when we leave (an error part-way through) get released so a
+	// failed write can never leave a key stuck in the game.
+	down := make([]uint16, 0, len(codes))
+	defer func() {
+		for i := len(down) - 1; i >= 0; i-- {
+			_ = pressKey(down[i], 0)
+		}
+	}()
+
 	for _, code := range codes {
 		if err := pressKey(code, 1); err != nil {
 			return "", err
 		}
+		down = append(down, code)
 		if len(codes) > 1 {
 			time.Sleep(12 * time.Millisecond)
 		}
@@ -224,6 +234,7 @@ func (u *UnifiedInput) Trigger(action string) (string, error) {
 		if err := pressKey(codes[i], 0); err != nil {
 			return "", err
 		}
+		down = down[:i]
 		if len(codes) > 1 {
 			time.Sleep(10 * time.Millisecond)
 		}
