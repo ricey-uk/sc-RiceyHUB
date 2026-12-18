@@ -21,16 +21,20 @@ PAGES_DST="$SC_DATA/pages"
 
 mkdir -p "$SC_DATA/plugins" "$PAGES_DST"
 rm -rf "$PLUGIN_DST"
-cp -r "$PLUGIN_SRC" "$PLUGIN_DST"
+cp -a "$PLUGIN_SRC" "$PLUGIN_DST"
+find "$PLUGIN_DST" -type d -name "__pycache__" -exec rm -rf {} +
 
+shopt -s nullglob
 for page in "$PAGES_SRC"/*.json; do
   cp "$page" "$PAGES_DST/$(basename "$page")"
 done
 
-echo "Installed SC-RiceyHUB StreamController plugin to:"
+echo "Installed SC-RiceyHUB Ops & Overlay companion plugin to:"
 echo "  Plugin: $PLUGIN_DST"
-echo "  Pages:  $PAGES_DST/SC-RiceyHUB Flight.json"
-echo "          $PAGES_DST/SC-RiceyHUB Systems.json"
-echo "          $PAGES_DST/SC-RiceyHUB Ops.json"
+echo "  Page:   $PAGES_DST/SC-RiceyHUB Ops.json"
 echo ""
-echo "Restart StreamController and select one of the SC-RiceyHUB pages on your Stream Deck MK.2."
+echo "Tip: Pair this with SC-RiceyStreamDeck (https://github.com/ricey-uk/sc-RiceyStreamDeck)"
+echo "     for native Star Citizen ship gauges, flight instruments, switches & auto-switching MK.2 pages."
+echo "     You can drag SC-RiceyHUB Ops / Overlay keys directly onto any SC-RiceyStreamDeck page."
+echo ""
+echo "Restart StreamController to load the updated plugin."

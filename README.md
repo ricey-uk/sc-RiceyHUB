@@ -1,6 +1,6 @@
 # SC-RiceyHUB — Unified Linux Star Citizen Cockpit Suite
 
-**SC-RiceyHUB** is a single-binary, Linux-native companion cockpit suite for **Star Citizen (4.10 LIVE & 5.0 PTU)**. It unites a left-hand ergonomic **Glass-Cockpit MFD**, **Desktop GPWS Voice & Avionics Audio**, **Mining/Salvage RS Signature Decoder**, **Auto-SCU UEX 2.0 Trade Route Finder**, **Live `Game.log` Ops & Refinery Timers**, **Dual VKB Gladiator NXT EVO HOSAS Studio**, a **Native KDE Plasma Wayland In-Game Overlay**, and an **Elgato Stream Deck MK.2 (StreamController 1.5+)** plugin into one lightweight Go server.
+**SC-RiceyHUB** is a single-binary, Linux-native companion cockpit suite for **Star Citizen (4.10 LIVE & 5.0 PTU)**. It unites a left-hand ergonomic **Glass-Cockpit MFD**, **Desktop GPWS Voice & Avionics Audio**, **Mining/Salvage RS Signature Decoder**, **Auto-SCU UEX 2.0 Trade Route Finder**, **Live `Game.log` Ops & Refinery Timers**, **Dual VKB Gladiator NXT EVO HOSAS Studio**, a **Native KDE Plasma Wayland In-Game Overlay**, and a lightweight **StreamController 1.5+ Ops & Overlay** companion plugin (designed to pair with **[SC-RiceyStreamDeck](https://github.com/ricey-uk/sc-RiceyStreamDeck)**) into one lightweight Go server.
 
 ![SC-RiceyHUB Glass-Cockpit MFD](docs/screenshots/hub-mfd.png)
 
@@ -46,7 +46,8 @@
 
 ### Native KDE Plasma Wayland Overlay & Stream Deck MK.2
 - **KDE Plasma Wayland Overlay** (`overlay/sc-ricey-overlay.py`): Native GTK4 + WebKitGTK 6.0 + `Gtk4LayerShell` (`Layer.OVERLAY`) floating directly above Borderless Star Citizen — click-through **Mini-HUD** top bar + interactive **Expanded Drawer** (live VKB HOSAS Cheat Sheet, Refinery Timers, `Game.log` Feed, Quick RS Decoder, and Auto-SCU UEX Top Routes).
-- **Elgato Stream Deck MK.2 Plugin** (`streamcontroller/uk_ricey_SCRiceyHUB/`): Zero-dependency StreamController 1.5+ plugin with manufacturer-themed switches, 4-quadrant shields, speed/fuel/altitude/G-force/vitals gauges, **Session aUEC**, **Combat K/D**, **Refinery Countdown**, **Toggle Overlay**, and 3 ready-to-use 15-key pages.
+- **Stream Deck MK.2 — Ops & Overlay Companion** (`streamcontroller/uk_ricey_SCRiceyHUB/`): Zero-dependency StreamController 1.5+ plugin dedicated to HUB-only controls: **Toggle Wayland Overlay**, **Session aUEC/hr**, **Combat K/D**, and **Refinery Countdown / `READY!`** alerts.
+- **Native Star Citizen Ship Instruments & Switches — [SC-RiceyStreamDeck](https://github.com/ricey-uk/sc-RiceyStreamDeck):** For full native Star Citizen gauges, annunciators, flight instruments, state toggles, and 7 auto-switching MK.2 pages, use the companion **[SC-RiceyStreamDeck](https://github.com/ricey-uk/sc-RiceyStreamDeck)** plugin (kept in its own repository to keep licenses cleanly separated). StreamController lets you mix `SC-RiceyHUB` Ops/Overlay keys directly onto any `SC-RiceyStreamDeck` page.
 
 ---
 
@@ -110,14 +111,15 @@ Cycle **`MINI HUD` (click-through) → `DRAWER` (interactive) → `HIDDEN`** via
 
 ### 4. Stream Deck MK.2 (StreamController 1.5+) Setup
 
+For **native Star Citizen ship gauges, flight instruments, switches, and 7 auto-switching MK.2 pages**, install the standalone companion plugin **[SC-RiceyStreamDeck](https://github.com/ricey-uk/sc-RiceyStreamDeck)**.
+
+To add the **HUB-exclusive Ops & Wayland Overlay keys** (`OVERLAY` toggle, **Session aUEC/hr**, **Combat K/D**, and **Refinery Countdown / `READY!`**), install the lightweight companion plugin included here:
+
 ```bash
 ./streamcontroller/install.sh
 ```
 
-Restart StreamController and select one of the three included 15-key pages:
-- **SC-RiceyHUB Flight** — Shields, Hull, Speed, Fuel, **Toggle Overlay**, Power/Flight/Master Mode switches
-- **SC-RiceyHUB Systems** — Altitude, G-Force, Vitals, MISL/HIT lamps, Lights/Doors/Countermeasures/IFCS
-- **SC-RiceyHUB Ops** — **Session aUEC**, **Combat K/D**, **Refinery Countdown**, Master Annunciator, **Toggle Overlay**, and quick ship switches
+Restart StreamController to load **`SC-RiceyHUB Ops & Overlay`** (`SC-RiceyHUB Ops.json`), or drag its **Wayland Overlay Toggle** and **HUB Ops Tile** actions directly onto any **`SC-RiceyStreamDeck`** page.
 
 ### 5. Linux Permissions (`/dev/uinput` & VKB Sticks)
 

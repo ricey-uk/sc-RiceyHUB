@@ -1,4 +1,4 @@
-"""SC-RiceyHUB unified plugin entry point for StreamController 1.5+."""
+"""SC-RiceyHUB Ops & Overlay companion plugin entry point for StreamController 1.5+."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from src.backend.PluginManager.ActionHolder import ActionHolder
 from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
 from src.backend.PluginManager.PluginBase import PluginBase
 
-from .actions import MFDSwitchAction, NativeActionButton, TelemetryTileAction
+from .actions import OpsTileAction, OverlayToggleAction
 from .bridge import SCRiceyBridge, normalize_server_url
-from .renderer import BUTTON_CATALOG, THEME_CHOICES, TILE_CATALOG
+from .renderer import OPS_TILE_CATALOG, THEME_CHOICES
 
 
 class SCRiceyHUBPlugin(PluginBase):
@@ -39,21 +39,14 @@ class SCRiceyHUBPlugin(PluginBase):
         self.add_action_holder(
             ActionHolder(
                 plugin_base=self,
-                action_core=MFDSwitchAction,
-                action_id_suffix="MFDSwitch",
-                action_name="MFD / Overlay Switch",
+                action_core=OverlayToggleAction,
+                action_id_suffix="OverlayToggle",
+                action_name="Wayland Overlay Toggle",
                 icon=self._make_icon(),
                 action_support=key_support,
-                description="Interactive Star Citizen MFD switch or KDE Wayland Overlay toggle synced live with sc-riceyhub.",
+                description="Cycle the SC-RiceyHUB KDE Plasma Wayland HUD overlay (Mini HUD -> Drawer -> Hidden).",
                 settings_schema={
-                    "action": {
-                        "type": "string",
-                        "default": "ship.power",
-                        "values": [bid for bid, _, _ in BUTTON_CATALOG],
-                        "description": "SC-RiceyHUB action ID (ship.* or hub.overlay_toggle)",
-                    },
                     "custom_label": {"type": "string", "default": ""},
-                    "show_keyhint": {"type": "boolean", "default": True},
                     "theme": {
                         "type": "string",
                         "default": "auto",
@@ -66,40 +59,18 @@ class SCRiceyHUBPlugin(PluginBase):
         self.add_action_holder(
             ActionHolder(
                 plugin_base=self,
-                action_core=TelemetryTileAction,
-                action_id_suffix="TelemetryTile",
-                action_name="Telemetry / Ops Tile",
+                action_core=OpsTileAction,
+                action_id_suffix="OpsTile",
+                action_name="HUB Ops Tile",
                 icon=self._make_icon(),
                 action_support=key_support,
-                description="Live Star Citizen telemetry gauge, annunciator lamp, Session aUEC/hr, Combat K/D, or Refinery countdown alert.",
+                description="Live Session aUEC/hr, Combat K/D, or Refinery countdown / READY! alert from sc-riceyhub.",
                 settings_schema={
                     "tile": {
                         "type": "string",
-                        "default": "tile.shields",
-                        "values": [tid for tid, _ in TILE_CATALOG],
+                        "default": "tile.auec",
+                        "values": [tid for tid, _ in OPS_TILE_CATALOG],
                     },
-                    "theme": {
-                        "type": "string",
-                        "default": "auto",
-                        "values": [tid for tid, _ in THEME_CHOICES],
-                    },
-                },
-            )
-        )
-
-        self.add_action_holder(
-            ActionHolder(
-                plugin_base=self,
-                action_core=NativeActionButton,
-                action_id_suffix="NativeAction",
-                action_name="SC 5.0 Native Action",
-                icon=self._make_icon(),
-                action_support=key_support,
-                description="Trigger any Star Citizen 5.0 PTU native TriggerGameAction over gRPC via sc-riceyhub.",
-                settings_schema={
-                    "action_name": {"type": "string", "required": True},
-                    "label": {"type": "string", "default": ""},
-                    "hold_ms": {"type": "integer", "default": 0},
                     "theme": {
                         "type": "string",
                         "default": "auto",
@@ -110,9 +81,9 @@ class SCRiceyHUBPlugin(PluginBase):
         )
 
         self.register(
-            plugin_name="SC-RiceyHUB",
+            plugin_name="SC-RiceyHUB Ops & Overlay",
             github_repo="https://github.com/ricey-uk/sc-RiceyHUB",
-            plugin_version="1.0.0",
+            plugin_version="2.0.0",
             app_version="1.5.0-beta.16",
         )
 
@@ -130,8 +101,8 @@ class SCRiceyHUBPlugin(PluginBase):
 
     def get_settings_area(self):
         group = Adw.PreferencesGroup(
-            title="SC-RiceyHUB Cockpit Bridge",
-            description="Configure how StreamController connects to your running sc-riceyhub server.",
+            title="SC-RiceyHUB Ops & Overlay Bridge",
+            description="Connects StreamController to sc-riceyhub for Ops tiles and KDE Wayland HUD control. Use SC-RiceyStreamDeck alongside this plugin for ship gauges and flight switches.",
         )
 
         state, connected = self.bridge.get_snapshot()
@@ -159,7 +130,7 @@ class SCRiceyHUBPlugin(PluginBase):
 
         theme_row = Adw.ComboRow(
             title="Default Cockpit Theme",
-            subtitle="Used by all SC-RiceyHUB buttons set to Auto",
+            subtitle="Used by all SC-RiceyHUB keys set to Auto",
         )
         theme_row.set_model(Gtk.StringList.new([lbl for _, lbl in THEME_CHOICES]))
         cur_theme = self.get_default_theme()
