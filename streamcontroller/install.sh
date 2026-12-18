@@ -24,6 +24,10 @@ rm -rf "$PLUGIN_DST"
 cp -a "$PLUGIN_SRC" "$PLUGIN_DST"
 find "$PLUGIN_DST" -type d -name "__pycache__" -exec rm -rf {} +
 
+# Remove retired v1.0 pages that referenced removed ship/flight action IDs
+# (superseded by sc-RiceyStreamDeck's 7 native MK.2 pages).
+rm -f "$PAGES_DST/SC-RiceyHUB Flight.json" "$PAGES_DST/SC-RiceyHUB Systems.json"
+
 shopt -s nullglob
 for page in "$PAGES_SRC"/*.json; do
   cp "$page" "$PAGES_DST/$(basename "$page")"
