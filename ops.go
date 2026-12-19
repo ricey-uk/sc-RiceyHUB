@@ -92,7 +92,7 @@ type OpsSnapshot struct {
 	ActiveShipName      string        `json:"activeShipName"`
 }
 
-// MiningMaterial defines Star Citizen 4.x mining ore and salvage material stats.
+// MiningMaterial defines Star Citizen mining ore and salvage material stats.
 type MiningMaterial struct {
 	Name        string  `json:"name"`
 	Category    string  `json:"category"` // Ore, Salvage
@@ -113,7 +113,7 @@ type RefineryMethodInfo struct {
 	Notes     string  `json:"notes"`
 }
 
-// MiningSalvageReference returns built-in SC 4.x mining/salvage quick reference data.
+// MiningSalvageReference returns built-in Star Citizen mining/salvage quick reference data.
 func MiningSalvageReference() map[string]any {
 	materials := []MiningMaterial{
 		{Name: "Quantainium", Category: "Ore", Tier: "S", ValuePerSCU: 24500, Instability: 10.0, Resistance: 35, BestMethod: "Dinyx Solventation", Hotspots: "Aaron Halo, Lyria, Pyro IV"},
@@ -209,10 +209,10 @@ func NewOpsManager(logPath, refineryPath string, mockMode bool, onChange func(Op
 
 func (m *OpsManager) seedMockDataLocked(now time.Time) {
 	m.state.LogFound = true
-	m.state.LogPath = "MOCK Game.log (Simulated SC 4.10 LIVE)"
+	m.state.LogPath = "MOCK Game.log (Simulated SC 5.0 LIVE)"
 	m.state.PilotHandle = "Ricey_uk"
-	m.state.GameBranch = "sc-alpha-4.10.0"
-	m.state.GameVersion = "4.10.201.48085"
+	m.state.GameBranch = "sc-alpha-5.0.0"
+	m.state.GameVersion = "5.0.0"
 	m.state.Shard = "EU-W1-SHARD-042"
 	m.state.Location = "Crusader · GrimHEX"
 	m.state.Armistice = true
@@ -237,7 +237,7 @@ func (m *OpsManager) seedMockDataLocked(now time.Time) {
 		{ID: "mock-4", Timestamp: now.Add(-7 * time.Minute).Format("15:04:05"), Kind: "vehicle", Title: "Soft-Death: DRAK_Cutlass_Black", Detail: "Destroyed near Yela Belt by Ricey_uk", Severity: "ok"},
 		{ID: "mock-3", Timestamp: now.Add(-12 * time.Minute).Format("15:04:05"), Kind: "kill", Title: "Kill: Pirate_Ace_04", Detail: "Weapon: CF-337 Panther Repeater (Yela)", Severity: "ok"},
 		{ID: "mock-2", Timestamp: now.Add(-28 * time.Minute).Format("15:04:05"), Kind: "location", Title: "Location: ArcCorp · Area18", Detail: "Requested local inventory at Stanton3_Area18", Severity: "info"},
-		{ID: "mock-1", Timestamp: now.Add(-42 * time.Minute).Format("15:04:05"), Kind: "system", Title: "Pilot Login: Ricey_uk", Detail: "Branch sc-alpha-4.10.0 · EU-W1-SHARD-042", Severity: "info"},
+		{ID: "mock-1", Timestamp: now.Add(-42 * time.Minute).Format("15:04:05"), Kind: "system", Title: "Pilot Login: Ricey_uk", Detail: "Branch sc-alpha-5.0.0 · EU-W1-SHARD-042", Severity: "info"},
 	}
 	if len(m.state.RefineryJobs) == 0 {
 		m.state.RefineryJobs = []RefineryJob{
@@ -412,6 +412,42 @@ func (m *OpsManager) SyncTelemetryContext(uecBalance int64, hasUEC bool, shipNam
 			})
 			changed = true
 		}
+	}
+
+	var snap OpsSnapshot
+	if changed {
+		m.recomputeDerivedLocked(now)
+		snap = cloneOpsSnapshot(m.state)
+	}
+	m.mu.Unlock()
+
+	if changed {
+		m.notify(snap)
+	}
+}
+
+// SyncTelemetry50 fuses Star Citizen 5.0 gRPC actor/game metadata (player handle, location hierarchy,
+// armistice status, and shard) directly into Ops state alongside Game.log.
+func (m *OpsManager) SyncTelemetry50(playerName, location, shard string, hasArmistice, armistice bool) {
+	m.mu.Lock()
+	changed := false
+	now := time.Now()
+
+	if playerName != "" && m.state.PilotHandle != playerName {
+		m.state.PilotHandle = playerName
+		changed = true
+	}
+	if location != "" && m.state.Location != location {
+		m.state.Location = location
+		changed = true
+	}
+	if shard != "" && m.state.Shard != shard {
+		m.state.Shard = shard
+		changed = true
+	}
+	if hasArmistice && m.state.Armistice != armistice {
+		m.state.Armistice = armistice
+		changed = true
 	}
 
 	var snap OpsSnapshot
@@ -860,7 +896,7 @@ func (m *OpsManager) scanChunk(f *os.File, start, length int64) {
 	m.mu.Unlock()
 }
 
-// Star Citizen 4.10 Game.log regexes (verified against real SC 4.10.201 logs + standard 4.x combat events).
+// Star Citizen Game.log regexes (branch, shard, login, combat, locations, armistice).
 var (
 	reLogTimestamp  = regexp.MustCompile(`^<(\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?)>`)
 	reLogBranch     = regexp.MustCompile(`(?i)\bBranch:\s*([A-Za-z0-9._\-]+)`)

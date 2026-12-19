@@ -114,7 +114,7 @@ func BuiltinPresets() []PresetInfo {
 	return []PresetInfo{
 		{
 			ID:          "vkb-ota-sc4",
-			Name:        "Dual VKB EVO OTA — Star Citizen 4.x (Pinky Shift)",
+			Name:        "Dual VKB EVO OTA — Star Citizen 5.0 (Pinky Shift)",
 			Description: "Space-sim HOSAS (Right X=Yaw, Twist=Roll; Left OTA 6-DOF Strafe) with Left Pinky D1 -> RightAlt Shift Layer.",
 		},
 		{
@@ -388,7 +388,7 @@ func contextsOverlap(am1, am2 string) bool {
 	if isShip(am1) != isShip(am2) {
 		return false
 	}
-	// Mutually exclusive Star Citizen 4.x Operator Modes (Guns / Missiles / Scan / Mining / Salvage / Quantum)
+	// Mutually exclusive Star Citizen 5.0 Operator Modes (Guns / Missiles / Scan / Mining / Salvage / Quantum)
 	opModes := map[string]bool{
 		"spaceship_weapons":  true,
 		"spaceship_missiles": true,

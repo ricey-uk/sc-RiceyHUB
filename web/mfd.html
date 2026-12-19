@@ -2396,7 +2396,7 @@
       </div>
       <input class="search-input" id="nativeActionFilter" placeholder="Filter 5.0 actions (e.g. spaceship_power, emotes, ping)..." oninput="renderNativeActions()" />
       <div class="panel-scroll" id="nativeActionsList">
-        <div class="action-item"><span>Connect to Star Citizen 5.0 PTU with trigger actions enabled to populate native gRPC actions.</span></div>
+        <div class="action-item"><span>Connect to Star Citizen 5.0 with trigger actions enabled to populate native gRPC actions.</span></div>
       </div>
     </div>
 
@@ -3538,7 +3538,6 @@
     let lastShipSilhouetteKey = '';
     let lastFuelShipKey = '';
     let latchedH2Pct = null;
-    let latchedQtPct = null;
     let latchedGMax = null;
     let latchedMasterMode = 'SCM';
 
@@ -3589,7 +3588,6 @@
       if (shipKey !== lastFuelShipKey) {
         lastFuelShipKey = shipKey;
         latchedH2Pct = null;
-        latchedQtPct = null;
         latchedGMax = null;
         latchedMasterMode = 'SCM';
       }
@@ -3620,24 +3618,21 @@
       const pwr = vs.power || {};
       const hasShieldsObj = Boolean(vs.shields && typeof vs.shields === 'object' && vs.shields.level !== undefined && vs.shields.level !== null);
       const hasMasterModeObj = Boolean(vs.masterMode && typeof vs.masterMode === 'object');
-      const isSC410 = !hasShieldsObj && !hasMasterModeObj;
       const shld = vs.shields || {};
       const mm = vs.masterMode || {};
+      const qt = vs.quantumTravel || null;
       const doors = vs.doors || null;
       const ann = vs.annunciators || {};
-      const shldAnn = normalizeAnn(ann.shld);
-      const hitAnn = normalizeAnn(ann.hit);
       const qdrvAnn = normalizeAnn(ann.qdrv);
       const isLanded = Boolean(fst.isLanded);
       const pwrOn = Boolean(pwr.powerplants);
       const shldOn = Boolean(pwr.shieldGenerators || pwr.shieldEmitters);
 
-      // Hull resolution (SC 4.10 omits 5.0 health field -> proto3 sends 0; cross-check hit annunciator)
-      const rawHullPct = vs.health !== undefined ? toPct(vs.health) : null;
-      const hullFallbackOk = rawHullPct !== null && Math.round(rawHullPct) === 0 && (isSC410 || pwrOn) && (hitAnn === 'nominal' || hitAnn === 'off');
-      const hullDisplay = hullFallbackOk ? 'OK' : (rawHullPct !== null ? `${Math.round(rawHullPct)}%` : '--%');
-      const hullBarPct = hullFallbackOk ? 100 : rawHullPct;
-      const hullTone = hullFallbackOk ? 'ok' : (rawHullPct !== null && rawHullPct < 35 ? 'danger' : (rawHullPct !== null && rawHullPct < 70 ? 'warn' : 'ok'));
+      // SC 5.0 optional float health (0.0-1.0 when present, omitted when vehicle has no health source)
+      const rawHullPct = (vs.health !== undefined && vs.health !== null) ? toPct(vs.health) : null;
+      const hullDisplay = rawHullPct !== null ? `${Math.round(rawHullPct)}%` : '--%';
+      const hullBarPct = rawHullPct;
+      const hullTone = rawHullPct !== null && rawHullPct < 35 ? 'danger' : (rawHullPct !== null && rawHullPct < 70 ? 'warn' : 'ok');
 
       document.getElementById('sysHull').textContent = `HULL: ${hullDisplay}`;
 
@@ -3664,13 +3659,8 @@
       bannerEl.style.color = approachNote.includes('PULL UP') || approachNote.includes('SINK') || approachNote.includes('GEAR') ? 'var(--danger)' : (approachNote ? 'var(--warn)' : '');
 
       const modeName = cleanEnum(mm.mode, 'VEHICLE_MASTER_MODE_');
-      const inferredNav410 = !isSurfaceVeh && !hasMasterModeObj && pwrOn && qdrvAnn !== 'off' && (!shldOn || shldAnn === 'off');
-      if (!isSurfaceVeh) {
-        if (hasMasterModeObj && modeName !== '--' && modeName !== 'UNSPECIFIED') {
-          latchedMasterMode = modeName.includes('NAV') ? 'NAV' : (modeName.includes('STEALTH') ? 'STLTH' : 'SCM');
-        } else if (pwrOn) {
-          latchedMasterMode = inferredNav410 ? 'NAV' : 'SCM';
-        }
+      if (!isSurfaceVeh && hasMasterModeObj && modeName !== '--' && modeName !== 'UNSPECIFIED') {
+        latchedMasterMode = modeName.includes('NAV') ? 'NAV' : (modeName.includes('STEALTH') ? 'STLTH' : 'SCM');
       }
       const shortMode = isSurfaceVeh ? vtype : latchedMasterMode;
       const isNav = !isSurfaceVeh && shortMode === 'NAV';
@@ -3714,26 +3704,18 @@
           }
         }
       } else {
-        // SC 4.10 fallback via power + annunciators.shld
-        let fbPct = 100, fbTag = 'ON', fbCol = 'var(--primary)';
-        if (!shldOn || shldAnn === 'off') {
-          fbPct = 0; fbTag = 'OFF'; fbCol = 'var(--text-muted)';
-        } else if (shldAnn.startsWith('major')) {
-          fbPct = 15; fbTag = 'LOW'; fbCol = 'var(--danger)';
-        } else if (shldAnn.startsWith('minor')) {
-          fbPct = 50; fbTag = 'WARN'; fbCol = 'var(--warn)';
-        }
-        shldDisplay = fbTag;
+        // Vehicle has no shield controller in SC 5.0 telemetry
+        shldDisplay = 'N/A';
         for (let i = 0; i < 4; i++) {
           const arc = document.getElementById(`pfdShieldF${i}`);
           const lbl = document.getElementById(`pfdSf${i}`);
           if (arc) {
-            arc.style.strokeDashoffset = (SHIELD_ARC_LEN * (1 - fbPct / 100)).toFixed(1);
-            arc.setAttribute('stroke', fbCol);
+            arc.style.strokeDashoffset = SHIELD_ARC_LEN.toFixed(1);
+            arc.setAttribute('stroke', 'var(--text-muted)');
           }
           if (lbl) {
-            lbl.textContent = `${facePrefixes[i]} ${fbTag}`;
-            lbl.setAttribute('fill', fbCol);
+            lbl.textContent = `${facePrefixes[i]} --`;
+            lbl.setAttribute('fill', 'var(--text-muted)');
           }
         }
       }
@@ -3774,7 +3756,7 @@
       }
 
       // 5. EICAS Lower Resource Strip & Systems Boost Panel
-      // Note: CIG zeros hydrogenFuel when engines=false, and SC 4.10 sends quantumFuel=0 while qdrv=nominal.
+      // Hydrogen fuel latches its last reading while engines are powered off.
       const engOn = Boolean(pwr.engines);
       const hPct = toPct(fin.hydrogenFuel);
       if (hPct !== null && hPct > 0) latchedH2Pct = hPct;
@@ -3789,22 +3771,26 @@
         setEicasBar('hfuel', hPct, `${Math.round(hPct)}%`, hPct < 15 ? 'LOW FUEL' : 'NOMINAL', hTone);
       }
 
-      const qPct = toPct(fin.quantumFuel);
-      if (!isSurfaceVeh && qPct !== null && qPct > 0) latchedQtPct = qPct;
-      const qtFlashing = qdrvAnn === 'minor_flashing' || qdrvAnn === 'major_flashing';
-      const qtSpooled = !isSurfaceVeh && (hasMasterModeObj ? Boolean(mm.spooled) : qtFlashing);
-      const qtOnline = !isSurfaceVeh && pwrOn && (qtSpooled || qdrvAnn === 'nominal' || (hasMasterModeObj && isNav));
-      const qtSubLabel = isSurfaceVeh ? 'N/A' : (qtSpooled ? 'SPOOLED' : (qtOnline ? 'READY' : 'OFF'));
-      const qtUnavailable = isSurfaceVeh || (qPct !== null && Math.round(qPct) === 0 && (isSC410 || qdrvAnn === 'nominal' || !engOn || !pwrOn) && !qdrvAnn.startsWith('major') && !qdrvAnn.startsWith('minor'));
-      if (isSurfaceVeh) {
-        setEicasBar('qfuel', 0, 'N/A', 'NONE', 'secondary');
-      } else if (qtUnavailable) {
-        if (latchedQtPct !== null) {
-          setEicasBar('qfuel', latchedQtPct, `${Math.round(latchedQtPct)}%`, qtSubLabel, qtSpooled ? 'warn' : 'secondary');
-        } else {
-          setEicasBar('qfuel', 0, 'N/A', qtSubLabel, qtSpooled ? 'warn' : 'secondary');
-        }
-      } else if (qPct !== null) {
+      // SC 5.0 optional quantumFuel + VehicleQuantumTravel state
+      const qPct = (fin.quantumFuel !== undefined && fin.quantumFuel !== null) ? toPct(fin.quantumFuel) : null;
+      const qtState = qt ? cleanEnum(qt.state, 'QUANTUM_TRAVEL_STATE_') : '--';
+      const qtSpooled = !isSurfaceVeh && ((hasMasterModeObj && Boolean(mm.spooled)) || qtState === 'ALIGNING' || qtState === 'TRAVELING');
+      const qtOnline = !isSurfaceVeh && pwrOn && (qtSpooled || qtState === 'IDLE' || qtState === 'COOLDOWN' || (!qt && (qdrvAnn === 'nominal' || isNav)));
+      let qtSubLabel = 'OFF';
+      if (isSurfaceVeh || (qPct === null && !qt)) {
+        qtSubLabel = 'N/A';
+      } else if (qtState === 'TRAVELING') {
+        qtSubLabel = 'JUMPING';
+      } else if (qtState === 'ALIGNING' || qtSpooled) {
+        qtSubLabel = 'SPOOLED';
+      } else if (qtState === 'COOLDOWN') {
+        qtSubLabel = 'COOLDOWN';
+      } else if (qtState === 'IDLE' || qtOnline) {
+        qtSubLabel = 'READY';
+      }
+      if (isSurfaceVeh || qPct === null) {
+        setEicasBar('qfuel', 0, 'N/A', isSurfaceVeh ? 'NONE' : qtSubLabel, 'secondary');
+      } else {
         const qTone = qPct < 15 ? 'danger' : (qtSpooled ? 'warn' : 'secondary');
         setEicasBar('qfuel', qPct, `${Math.round(qPct)}%`, qtSubLabel, qTone);
       }
@@ -3939,7 +3925,7 @@
       countEl.textContent = `${nativeActions.length} DISCOVERED`;
 
       if (!nativeActions.length) {
-        listEl.innerHTML = '<div class="action-item"><span>No 5.0 native actions reported yet (4.10 LIVE uses keymap.json; 5.0 PTU populates this automatically when connected).</span></div>';
+        listEl.innerHTML = '<div class="action-item"><span>No Star Citizen 5.0 native actions reported yet (populated automatically when connected with trigger actions enabled).</span></div>';
         return;
       }
 
@@ -3979,12 +3965,19 @@
       if (meta.mode === 'mock') {
         pill.textContent = 'MOCK STREAM';
         pill.className = 'pill mock';
+        pill.title = '';
       } else if (meta.connected) {
-        pill.textContent = meta.nativeActions50 ? 'SC 5.0 LIVE' : 'SC LIVE';
+        pill.textContent = 'SC 5.0 LIVE';
         pill.className = 'pill online';
+        pill.title = '';
+      } else if (meta.authError) {
+        pill.textContent = 'PASSPHRASE ERR';
+        pill.className = 'pill danger';
+        pill.title = meta.authError;
       } else {
-        pill.textContent = 'WAITING SC';
+        pill.textContent = 'WAITING SC 5.0';
         pill.className = 'pill';
+        pill.title = '';
       }
 
       if (meta.inputBackend) {

@@ -422,6 +422,7 @@ func (a *CockpitAudio) ProcessTelemetryMap(frame map[string]any) {
 	fst := asMap(fl["state"])
 	fin := asMap(fl["instruments"])
 	mm := asMap(vs["masterMode"])
+	qt := asMap(vs["quantumTravel"])
 	shld := asMap(vs["shields"])
 
 	pwrOn := asBool(pwr["powerplants"])
@@ -501,26 +502,23 @@ func (a *CockpitAudio) ProcessTelemetryMap(frame map[string]any) {
 
 	// ---- 2. Ship & Combat Warnings (State-Transition Only) ----
 	if warnOn && pwrOn {
-		qdrvAnn := normalizeAnnunciator(asString(ann["qdrv"]))
-		qtSpooled := qdrvAnn == "minor_flashing" || qdrvAnn == "major_flashing"
-		if mm != nil {
-			qtSpooled = asBool(mm["spooled"])
-		}
+		qtState := cleanEnumValue(asString(qt["state"]), "QUANTUM_TRAVEL_STATE_")
+		qtSpooled := (mm != nil && asBool(mm["spooled"])) || qtState == "ALIGNING" || qtState == "TRAVELING"
+
 		mislAnn := normalizeAnnunciator(asString(ann["misl"]))
 		mislAlert := mislAnn == "major_flashing" || mislAnn == "major"
 
-		shldAnn := normalizeAnnunciator(asString(ann["shld"]))
-		shldCrit := shldAnn == "major_flashing" || shldAnn == "major"
-		if shldPct, ok := toPctInt(shld["level"]); ok {
-			shldCrit = shldPct < 20 && asBool(pwr["shieldGenerators"])
+		shldCrit := false
+		if shld != nil {
+			if shldPct, ok := toPctInt(shld["level"]); ok {
+				shldCrit = shldPct < 20 && asBool(pwr["shieldGenerators"])
+			}
 		}
 
 		hitAnn := normalizeAnnunciator(asString(ann["hit"]))
 		hullCrit := hitAnn == "major_flashing"
-		if shld != nil || mm != nil {
-			if hullPct, ok := toPctInt(vs["health"]); ok && hullPct > 0 && hullPct < 30 {
-				hullCrit = true
-			}
+		if hullPct, ok := toPctInt(vs["health"]); ok && hullPct > 0 && hullPct < 30 {
+			hullCrit = true
 		}
 
 		a.mu.Lock()

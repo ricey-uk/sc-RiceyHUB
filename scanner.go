@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// RSSignatureDef defines one Star Citizen 4.x base (1x) radar signature entry.
+// RSSignatureDef defines one Star Citizen base (1x) radar signature entry.
 type RSSignatureDef struct {
 	BaseRS      int     `json:"baseRs"`
 	Name        string  `json:"name"`
@@ -30,7 +30,7 @@ type RSDecodeMatch struct {
 	Delta           int     `json:"delta"`
 	Exact           bool    `json:"exact"`
 	ValuePerSCU     float64 `json:"valuePerScu"`
-	PriceSource     string  `json:"priceSource"` // "UEX LIVE" or "REF 4.x"
+	PriceSource     string  `json:"priceSource"` // "UEX LIVE" or "REF"
 	EstClusterSCU   float64 `json:"estClusterScu"`
 	EstClusterValue float64 `json:"estClusterValue"`
 	Notes           string  `json:"notes"`
@@ -42,17 +42,17 @@ type RSDecodeResponse struct {
 	Matches []RSDecodeMatch `json:"matches"`
 }
 
-// Built-in Star Citizen 4.x RS (Radar Signature) base values (1x node).
+// Built-in Star Citizen RS (Radar Signature) base values (1x node).
 var defaultRSSignatures = []RSSignatureDef{
 	// Salvage & Gemstones
 	{BaseRS: 2000, Name: "Salvage Panels", Category: "Salvage", Tier: "S", Material: "Recycled Material Composite", ValuePerSCU: 13800, SCUPerNode: 1.8, Notes: "Structural hull panels — ~1.5–2 SCU RMC per panel"},
 	{BaseRS: 620, Name: "ROC / Hand Gemstones", Category: "Gem", Tier: "A", Material: "Hadanite", ValuePerSCU: 275000, SCUPerNode: 0.08, Notes: "Hadanite / Aphorite / Dolivine / Janalite surface gems"},
 
-	// SC 4.x Ore-Specific Signatures (1x base)
+	// Ore-Specific Signatures (1x base)
 	{BaseRS: 3170, Name: "Quantainium", Category: "Ore", Tier: "S", Material: "Quantainium", ValuePerSCU: 24500, SCUPerNode: 6.0, Notes: "Volatile S-tier ore — 15m timer once extracted"},
 	{BaseRS: 3185, Name: "Stileron", Category: "Ore", Tier: "S", Material: "Stileron", ValuePerSCU: 32000, SCUPerNode: 5.0, Notes: "Rare Pyro S-tier ore — high refinery value"},
-	{BaseRS: 3200, Name: "Savrilium", Category: "Ore", Tier: "S", Material: "Savrilium", ValuePerSCU: 28000, SCUPerNode: 5.0, Notes: "Rare high-value 4.x ore"},
-	{BaseRS: 3370, Name: "Ouratite", Category: "Ore", Tier: "A", Material: "Ouratite", ValuePerSCU: 14500, SCUPerNode: 6.0, Notes: "Uncommon 4.x ore deposit"},
+	{BaseRS: 3200, Name: "Savrilium", Category: "Ore", Tier: "S", Material: "Savrilium", ValuePerSCU: 28000, SCUPerNode: 5.0, Notes: "Rare high-value S-tier ore"},
+	{BaseRS: 3370, Name: "Ouratite", Category: "Ore", Tier: "A", Material: "Ouratite", ValuePerSCU: 14500, SCUPerNode: 6.0, Notes: "Uncommon A-tier ore deposit"},
 	{BaseRS: 3385, Name: "Riccite", Category: "Ore", Tier: "S", Material: "Riccite", ValuePerSCU: 26000, SCUPerNode: 5.0, Notes: "Rare Pyro S-tier ore"},
 	{BaseRS: 3540, Name: "Beryl", Category: "Ore", Tier: "B", Material: "Beryl", ValuePerSCU: 2800, SCUPerNode: 10.0, Notes: "Common bulk cargo ore"},
 	{BaseRS: 3555, Name: "Taranite", Category: "Ore", Tier: "S", Material: "Taranite", ValuePerSCU: 11200, SCUPerNode: 7.5, Notes: "Stable S-tier ore — safe long hauls"},
@@ -226,7 +226,7 @@ func DecodeRadarSignature(rs int, uex *UEXClient) RSDecodeResponse {
 
 func buildRSMatch(def RSSignatureDef, nodes, delta int, exact bool, uex *UEXClient) RSDecodeMatch {
 	valPerSCU := def.ValuePerSCU
-	src := "REF 4.x"
+	src := "REF"
 	if live, ok := bestUEXSellPrice(uex, def.Material); ok {
 		valPerSCU = live
 		src = "UEX LIVE"

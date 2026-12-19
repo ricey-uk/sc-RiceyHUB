@@ -1,6 +1,6 @@
 # SC-RiceyHUB — Unified Linux Star Citizen Cockpit Suite
 
-**SC-RiceyHUB** is a single-binary, Linux-native companion cockpit suite for **Star Citizen (4.10 LIVE & 5.0 PTU)**. It unites a left-hand ergonomic **Glass-Cockpit MFD**, **Desktop GPWS Voice & Avionics Audio**, **Mining/Salvage RS Signature Decoder**, **Auto-SCU UEX 2.0 Trade Route Finder**, **Live `Game.log` Ops & Refinery Timers**, **Dual VKB Gladiator NXT EVO HOSAS Studio**, a **Native KDE Plasma Wayland In-Game Overlay**, and a lightweight **StreamController 1.5+ Ops & Overlay** companion plugin (designed to pair with **[SC-RiceyStreamDeck](https://github.com/ricey-uk/sc-RiceyStreamDeck)**) into one lightweight Go server.
+**SC-RiceyHUB** is a single-binary, Linux-native companion cockpit suite for **Star Citizen 5.0**. It unites a left-hand ergonomic **Glass-Cockpit MFD**, **Desktop GPWS Voice & Avionics Audio**, **Mining/Salvage RS Signature Decoder**, **Auto-SCU UEX 2.0 Trade Route Finder**, **Live `Game.log` Ops & Refinery Timers**, **Dual VKB Gladiator NXT EVO HOSAS Studio**, a **Native KDE Plasma Wayland In-Game Overlay**, and a lightweight **StreamController 1.5+ Ops & Overlay** companion plugin (designed to pair with **[SC-RiceyStreamDeck](https://github.com/ricey-uk/sc-RiceyStreamDeck)**) into one lightweight Go server.
 
 ![SC-RiceyHUB Glass-Cockpit MFD](docs/screenshots/hub-mfd.png)
 
@@ -9,10 +9,10 @@
 ## Key Features
 
 ### Glass-Cockpit MFD (`/mfd.html`)
-- **Live 4.10 LIVE & 5.0 PTU gRPC Telemetry:** Connects directly to Star Citizen's local gRPC feed (`127.0.0.1:2942`) using an embedded `.proto` schema (plus optional `-reflect` server discovery and native 5.0 `TriggerGameAction` support).
+- **Live Star Citizen 5.0 gRPC Telemetry & Native Actions:** Connects directly to Star Citizen 5.0's local gRPC feed (`127.0.0.1:2942`) with automatic `attributes.xml` passphrase discovery (`authorization: Bearer <passphrase>`), full 5.0 schema (`FrameHeader`, `GameFrame`, `VehicleQuantumTravel`, `ActorLocation`, `ActorOperatorMode`, `ActorContract`, `crime_stat`, `player_name`), and native **`TriggerGameAction`** dispatch for MFD cockpit switches (with `/dev/uinput` fallback for non-allowlisted binds like Cruise/Decoy/Noise).
 - **Left-Hand Ergonomic Switchboard (with 1-Tap L/R Flip):** Designed for a touchscreen Chromebook/tablet behind your keyboard — Cockpit Switchboard & MFD tabs sit on the **left** above your left hand, with an unobstructed **Primary Flight Display (PFD)** and glareshield annunciators on the **right**. Includes a persistent `⇄ L-HAND / R-HAND` toggle (`?hand=left|right`).
 - **Bottom-Up Reach Hierarchy:** Urgent combat & navigation switches (`DECOY`, `PING`, `SCM MODE`, `QUANTUM`) sit along the bottom edge closest to your fingertips, `FLIGHT CONTROL` (`GEAR`, `VTOL`, `COUPLED`, `CRUISE`) in the lower-mid row, `UTILITY & ACCESS` above, and critical `POWER & ARMAMENT` safely along the top edge to prevent accidental taps.
-- **Multi-Ship & Multi-Vehicle Support:** Handles **1-face bubble**, **2-face Fore/Aft**, and **4-face quadrant** shield layouts; recognizes **Ground**, **Gravlev**, and **Boat** vehicles cleanly; latches SC 4.10 engines-off fuel/G-max quirks; displays a **3-state Quantum button** (`OFF` → `READY` → pulsing `SPOOLED`) and **SCM/NAV Master Mode** indicator; and auto-switches between **17 manufacturer themes** with cached top-down **FleetYards** ship silhouettes.
+- **Multi-Ship & Multi-Vehicle Support:** Handles **1-face bubble**, **2-face Fore/Aft**, and **4-face quadrant** shield layouts; recognizes **Ground**, **Gravlev**, and **Boat** vehicles cleanly; displays real 5.0 **`VehicleQuantumTravel`** states (`OFF` → `READY` → `SPOOLED` → `JUMPING` → `COOLDOWN`) and **SCM/NAV/STLTH Master Mode** indicators; and auto-switches between **17 manufacturer themes** with cached top-down **FleetYards** ship silhouettes.
 - **Auto-Page Context Switching (`AUTO`):** Automatically switches the MFD to **`VITALS & ENV`** when you exit your ship on foot or EVA, and snaps back to **`FLIGHT`** when you sit back in the pilot seat.
 
 ### Linux Desktop GPWS Voice & Avionics Audio (`audio.go`)
@@ -30,10 +30,10 @@
 - **Touchscreen RS Ping Decoder:** Chromebook-friendly numpad & preset chips in **OPS & TRADE → MINING & SALVAGE** (plus a quick inline decoder inside the Wayland Overlay drawer). Decodes exact multiples (1×–30×) and near-matches across:
   - **Salvage Panels** (`2000` base — RMC hull panels)
   - **ROC / Hand Gemstones** (`620` base — Hadanite/Aphorite/Dolivine/Janalite)
-  - **SC 4.x Ores** (`3170` Quantainium, `3185` Stileron, `3200` Savrilium, `3370` Ouratite, `3385` Riccite, `3540` Beryl, `3555` Taranite, `3570` Borase, `3585` Gold, `3600` Bexalite, `3825` Laranite)
+  - **Ores** (`3170` Quantainium, `3185` Stileron, `3200` Savrilium, `3370` Ouratite, `3385` Riccite, `3540` Beryl, `3555` Taranite, `3570` Borase, `3585` Gold, `3600` Bexalite, `3825` Laranite)
   - **Space Asteroids** (`1700`–`1900` C/S/P/M/Q/E-Type) & **Planetary Deposits** (`1730`–`1950` Shale/Felsic/Obsidian/Quartzite/Granite/Igneous)
   - Enriches every match with live **UEX Corp 2.0** sell prices, estimated cluster SCU/aUEC, and one-tap **`→ Calc`** transfer to the Payout Calculator.
-- **Auto-SCU & Live Wallet Trade Sync:** Automatically resolves your currently piloted ship's cargo/ore/salvage capacity (instant built-in SC 4.x database + cached **FleetYards** API fallback) and syncs it to both the **UEX Trade Route Finder** and the **Wayland Overlay**, with a one-tap **`Use Wallet`** budget button and terminal demand capping.
+- **Auto-SCU & Live Wallet Trade Sync:** Automatically resolves your currently piloted ship's cargo/ore/salvage capacity (instant built-in database + cached **FleetYards** API fallback) and syncs it to both the **UEX Trade Route Finder** and the **Wayland Overlay**, with a one-tap **`Use Wallet`** budget button and terminal demand capping.
 
 ### Ops Console, `Game.log` Tailer & Refinery Timers (`ops.go`)
 - Auto-discovers and live-tails Star Citizen's `Game.log` (with inode rotation detection) to track pilot handle, server shard, location, armistice status, PvP/PvE kills, deaths, and vehicle destructions.
@@ -150,7 +150,9 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 | Flag | Default | Description |
 |---|---|---|
 | `-listen` | `0.0.0.0:8080` | HTTP & WebSocket server bind address |
-| `-target` | `127.0.0.1:2942` | Star Citizen gRPC telemetry endpoint |
+| `-target` | `127.0.0.1:2942` | Star Citizen 5.0 gRPC telemetry endpoint |
+| `-passphrase` | `$SC_TELEMETRY_PASSPHRASE` | Star Citizen 5.0 telemetry passphrase (auto-discovered from `attributes.xml` if empty) |
+| `-game-dir` | `$SC_GAME_DIR` | Optional Star Citizen install or Wine prefix directory for passphrase discovery |
 | `-proto` | *(embedded)* | Optional path to a custom `sc_telemetry_v1.proto` file |
 | `-reflect` | `false` | Use gRPC server reflection instead of embedded `.proto` |
 | `-mock` | `false` | Full 6-frame simulated telemetry + mock Ops/Refinery data |

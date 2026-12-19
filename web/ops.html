@@ -391,7 +391,7 @@
         <div class="card-head">
           <span class="card-title">UEX Corp Live Commodity &amp; Hauling Route Finder</span>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <span class="pill accent" id="uexSourcePill">BUILT-IN 4.x</span>
+            <span class="pill accent" id="uexSourcePill">BUILT-IN</span>
             <button class="btn sm" onclick="toggleKeyRow()">UEX API Key</button>
             <button class="btn sm primary" onclick="refreshUEX()">Sync Live UEX</button>
           </div>
@@ -475,9 +475,9 @@
       <!-- RS Radar Signature Decoder Card -->
       <div class="card">
         <div class="card-head">
-          <span class="card-title">Radar Signature (RS) Ping Decoder · SC 4.x</span>
+          <span class="card-title">Radar Signature (RS) Ping Decoder</span>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <span style="font-size:11px;color:var(--muted)">Tap a scanner RS value to identify Salvage Panels, ROC Gems, 4.x Ores &amp; Rock Clusters + live UEX value</span>
+            <span style="font-size:11px;color:var(--muted)">Tap a scanner RS value to identify Salvage Panels, ROC Gems, Ores &amp; Rock Clusters + live UEX value</span>
           </div>
         </div>
         <div class="rs-layout">
@@ -567,7 +567,7 @@
         </div>
 
         <div class="card">
-          <div class="card-head"><span class="card-title">Star Citizen 4.x Mining &amp; Salvage Tier Table</span></div>
+          <div class="card-head"><span class="card-title">Star Citizen Mining &amp; Salvage Tier Table</span></div>
           <div class="tbl-wrap">
             <table>
               <thead><tr><th>Tier</th><th>Material</th><th class="num">aUEC/SCU</th><th class="num">Instab</th><th class="num">Resist</th><th>Hotspots</th></tr></thead>
@@ -632,7 +632,7 @@
       arm.textContent = ops.armistice ? 'ARMISTICE ZONE' : 'WEAPONS FREE';
       arm.className = 'pill ' + (ops.armistice ? 'ok' : 'warn');
       document.getElementById('logPathLabel').textContent = ops.logPath || 'Auto-detecting Game.log...';
-      document.getElementById('branchPill').textContent = [ops.gameBranch, ops.gameVersion].filter(Boolean).join(' · ') || 'SC 4.x';
+      document.getElementById('branchPill').textContent = [ops.gameBranch, ops.gameVersion].filter(Boolean).join(' · ') || 'SC 5.0';
       document.getElementById('infoShard').textContent = ops.shard || 'Waiting for shard...';
       document.getElementById('infoLastCombat').textContent = ops.lastCombat || 'No combat events yet';
 

@@ -293,10 +293,42 @@ func (h *Hub) BroadcastTelemetry(msg []byte) {
 	var uec int64
 	hasUEC := false
 	var loco string
+	var playerName string
+	var locationLabel string
+	var hasArmistice bool
+	var armistice bool
+	var shardName string
 	if actorObj := asMap(frame["actor"]); actorObj != nil {
 		if st := asMap(actorObj["state"]); st != nil {
 			loco = strings.ToUpper(asString(st["locomotion"]))
 			uec, hasUEC = parseFlexibleInt64Any(st["uecBalance"])
+			playerName = strings.TrimSpace(asString(st["playerName"]))
+			if locObj := asMap(st["location"]); locObj != nil {
+				hasArmistice = true
+				armistice = asBool(locObj["armisticeZone"])
+				if hier, ok := locObj["hierarchy"].([]any); ok && len(hier) > 0 {
+					var parts []string
+					for _, item := range hier {
+						if lm := asMap(item); lm != nil {
+							name := strings.TrimSpace(asString(lm["displayName"]))
+							if name == "" {
+								name = strings.TrimSpace(asString(lm["id"]))
+							}
+							if name != "" {
+								parts = append(parts, name)
+							}
+						}
+					}
+					if len(parts) > 0 {
+						locationLabel = parts[len(parts)-1]
+					}
+				}
+			}
+		}
+	}
+	if gameObj := asMap(frame["game"]); gameObj != nil {
+		if dbg := asMap(gameObj["debug"]); dbg != nil {
+			shardName = strings.TrimSpace(asString(dbg["shardName"]))
 		}
 	}
 
@@ -341,6 +373,9 @@ func (h *Hub) BroadcastTelemetry(msg []byte) {
 		themeID := h.deck.snap.ThemeID
 		h.deck.mu.RUnlock()
 		ops.SyncTelemetryContext(uec, hasUEC, shipName, themeID)
+		if playerName != "" || locationLabel != "" || shardName != "" || hasArmistice {
+			ops.SyncTelemetry50(playerName, locationLabel, shardName, hasArmistice, armistice)
+		}
 	}
 }
 
@@ -527,8 +562,12 @@ func dispatchClientCommand(
 
 	switch cmd.Type {
 	case "grpc_action":
+		if mockGen != nil {
+			mockGen.HandleCommand(cmd.Action)
+			return fmt.Sprintf("mock gRPC 5.0 OK (%s)", cmd.Action), nil
+		}
 		if liveActions == nil {
-			return "", fmt.Errorf("5.0 native TriggerGameAction is not active")
+			return "", fmt.Errorf("SC 5.0 TriggerGameAction is not active")
 		}
 		detail, trigErr := liveActions.Trigger(ctx, cmd.Action, cmd.HoldMs)
 		if trigErr != nil {
@@ -540,6 +579,24 @@ func dispatchClientCommand(
 	case "command", "":
 		if mockGen != nil {
 			mockGen.HandleCommand(cmd.Action)
+		}
+		// Prefer Star Citizen 5.0 native TriggerGameAction over /dev/uinput whenever the action is in SC 5.0's allowlist.
+		if liveActions != nil {
+			if native, ok := ResolveNativeAction(cmd.Action); ok {
+				if _, allowed := liveActions.HasAction(native.ActionName); allowed {
+					holdMs := cmd.HoldMs
+					if holdMs == 0 {
+						holdMs = native.HoldMs
+					}
+					detail, trigErr := liveActions.Trigger(ctx, native.ActionName, holdMs)
+					if trigErr != nil {
+						log.Printf("gRPC 5.0 Switch ERR (%s -> %s): %v", cmd.Action, native.ActionName, trigErr)
+					} else {
+						log.Printf("gRPC 5.0 Switch TX (%s -> %s): %s", cmd.Action, native.ActionName, detail)
+					}
+					return detail, trigErr
+				}
+			}
 		}
 		detail, trigErr := injector.Trigger(cmd.Action)
 		if trigErr != nil {
@@ -1232,7 +1289,9 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 
 func main() {
 	listenAddr := flag.String("listen", "0.0.0.0:8080", "HTTP/WebSocket listen address")
-	targetAddr := flag.String("target", "127.0.0.1:2942", "Star Citizen gRPC telemetry host:port")
+	targetAddr := flag.String("target", "127.0.0.1:2942", "Star Citizen 5.0 gRPC telemetry host:port")
+	passphraseFlag := flag.String("passphrase", os.Getenv("SC_TELEMETRY_PASSPHRASE"), "Star Citizen 5.0 telemetry passphrase (auto-discovered from attributes.xml if empty)")
+	gameDirFlag := flag.String("game-dir", os.Getenv("SC_GAME_DIR"), "Optional Star Citizen install or Wine prefix path for passphrase discovery")
 	serviceName := flag.String("service", "sc.game.telemetry.v1.GameTelemetryService", "gRPC service name")
 	methodName := flag.String("method", "TelemetryStream", "gRPC server-streaming method name")
 	protoPath := flag.String("proto", "", "Optional path to a custom sc_telemetry_v1.proto file")
@@ -1336,7 +1395,7 @@ func main() {
 
 	var mockGen *MockTelemetry
 	if *mockMode {
-		log.Println("Starting in MOCK mode (full 6-frame telemetry @ 10 Hz + simulated Ops/Refinery)")
+		log.Println("Starting in MOCK mode (full SC 5.0 telemetry @ 10 Hz + simulated Ops/Refinery)")
 		mockGen = NewMockTelemetry()
 		go mockGen.Run(ctx, hub)
 	} else {
@@ -1346,6 +1405,8 @@ func main() {
 			Method:     *methodName,
 			ProtoPath:  *protoPath,
 			UseReflect: *useReflect,
+			Passphrase: *passphraseFlag,
+			GameDir:    *gameDirFlag,
 		}, hub, liveActions)
 	}
 

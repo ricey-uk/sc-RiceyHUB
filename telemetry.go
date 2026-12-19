@@ -27,49 +27,97 @@ import (
 //go:embed proto/sc_telemetry_v1.proto
 var embeddedProtoFS embed.FS
 
-// TriggerableActionInfo mirrors sc.game.telemetry.v1.TriggerableAction (new in 5.0 PTU).
+// TriggerableActionInfo mirrors sc.game.telemetry.v1.TriggerableAction.
 type TriggerableActionInfo struct {
 	ActionName string `json:"actionName"`
 	Category   string `json:"category"`
 	Holdable   bool   `json:"holdable"`
 }
 
-// MetaStatus describes server telemetry, schema, and input state sent to connected MFD clients.
+// NativeActionMapping maps a HUB MFD switch ID (e.g. "ship.power") to its Star Citizen 5.0 TriggerGameAction name.
+type NativeActionMapping struct {
+	ActionName string
+	HoldMs     uint32
+}
+
+// nativeMFDActions maps MFD switch IDs to their official Star Citizen 5.0 TriggerGameAction IDs.
+// Actions absent from SC 5.0's allowlist (e.g. ship.cruise, ship.decoy, ship.noise) use /dev/uinput keymap.
+var nativeMFDActions = map[string]NativeActionMapping{
+	"ship.power":          {ActionName: "v_power_toggle"},
+	"ship.engines":        {ActionName: "v_power_toggle_thrusters"},
+	"ship.shields":        {ActionName: "v_power_toggle_shields"},
+	"ship.weapons":        {ActionName: "v_power_toggle_weapons"},
+	"ship.landing_gear":   {ActionName: "v_toggle_landing_system"},
+	"ship.vtol":           {ActionName: "v_vtol_toggle"},
+	"ship.transform":      {ActionName: "v_transform_cycle"},
+	"ship.doors":          {ActionName: "v_toggle_all_doors"},
+	"ship.door_locks":     {ActionName: "v_toggle_all_doorlocks"},
+	"ship.lights":         {ActionName: "v_lights"},
+	"ship.coupled":        {ActionName: "v_ifcs_vector_decoupling_toggle"},
+	"ship.speed_limiter":  {ActionName: "v_ifcs_speed_limiter_toggle"},
+	"ship.esp":            {ActionName: "v_ifcs_toggle_esp"},
+	"ship.gsafe":          {ActionName: "v_ifcs_toggle_gforce_safety"},
+	"ship.light_amp":      {ActionName: "v_light_amplification_toggle"},
+	"ship.quantum":        {ActionName: "v_toggle_qdrive_engagement"},
+	"ship.master_mode":    {ActionName: "v_master_mode_cycle"},
+	"ship.ping":           {ActionName: "v_invoke_ping", HoldMs: 350},
+	"ship.gimbal":         {ActionName: "v_weapon_gimbals_state_toggle"},
+	"ship.staggered_fire": {ActionName: "v_weapon_staggered_fire_toggle"},
+}
+
+// ResolveNativeAction returns the Star Citizen 5.0 TriggerGameAction mapping for an MFD switch ID.
+func ResolveNativeAction(hubActionID string) (NativeActionMapping, bool) {
+	m, ok := nativeMFDActions[hubActionID]
+	return m, ok
+}
+
+// MetaStatus describes server telemetry, schema, auth, and input state sent to connected MFD clients.
 type MetaStatus struct {
-	Mode            string `json:"mode"`
-	Connected       bool   `json:"connected"`
-	InputBackend    string `json:"inputBackend"`
-	SchemaSource    string `json:"schemaSource,omitempty"`
-	Target          string `json:"target,omitempty"`
-	Service         string `json:"service,omitempty"`
-	Method          string `json:"method,omitempty"`
+	Mode            string   `json:"mode"`
+	Connected       bool     `json:"connected"`
+	InputBackend    string   `json:"inputBackend"`
+	SchemaSource    string   `json:"schemaSource,omitempty"`
+	Target          string   `json:"target,omitempty"`
+	Service         string   `json:"service,omitempty"`
+	Method          string   `json:"method,omitempty"`
+	AuthError       string   `json:"authError,omitempty"`
 	NativeActions50 bool     `json:"nativeActions50"`
 	NativeActionCnt int      `json:"nativeActionCount,omitempty"`
 	UnknownFields   []string `json:"unknownFields,omitempty"`
 }
 
-// StreamConfig configures live gRPC telemetry streaming.
+// StreamConfig configures live Star Citizen 5.0 gRPC telemetry streaming.
 type StreamConfig struct {
 	Target     string
 	Service    string
 	Method     string
 	ProtoPath  string
 	UseReflect bool
+	Passphrase string
+	GameDir    string
 }
 
-// LiveActionClient holds an active connection and descriptors for 5.0 TriggerGameAction RPCs.
+// LiveActionClient holds an active authenticated connection and descriptors for SC 5.0 TriggerGameAction RPCs.
 type LiveActionClient struct {
 	mu            sync.RWMutex
 	conn          *grpc.ClientConn
 	triggerMethod *desc.MethodDescriptor
+	passphrase    string
 	actions       []TriggerableActionInfo
+	allowlist     map[string]TriggerableActionInfo
 }
 
-func (l *LiveActionClient) Set(conn *grpc.ClientConn, triggerMethod *desc.MethodDescriptor, actions []TriggerableActionInfo) {
+func (l *LiveActionClient) Set(conn *grpc.ClientConn, triggerMethod *desc.MethodDescriptor, passphrase string, actions []TriggerableActionInfo) {
+	allow := make(map[string]TriggerableActionInfo, len(actions))
+	for _, a := range actions {
+		allow[a.ActionName] = a
+	}
 	l.mu.Lock()
 	l.conn = conn
 	l.triggerMethod = triggerMethod
+	l.passphrase = passphrase
 	l.actions = append([]TriggerableActionInfo(nil), actions...)
+	l.allowlist = allow
 	l.mu.Unlock()
 }
 
@@ -77,7 +125,9 @@ func (l *LiveActionClient) Clear() {
 	l.mu.Lock()
 	l.conn = nil
 	l.triggerMethod = nil
+	l.passphrase = ""
 	l.actions = nil
+	l.allowlist = nil
 	l.mu.Unlock()
 }
 
@@ -87,26 +137,38 @@ func (l *LiveActionClient) Actions() []TriggerableActionInfo {
 	return append([]TriggerableActionInfo(nil), l.actions...)
 }
 
+func (l *LiveActionClient) HasAction(actionName string) (TriggerableActionInfo, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.conn == nil || l.triggerMethod == nil {
+		return TriggerableActionInfo{}, false
+	}
+	info, ok := l.allowlist[actionName]
+	return info, ok
+}
+
 func (l *LiveActionClient) Trigger(ctx context.Context, actionName string, holdMs uint32) (string, error) {
 	l.mu.RLock()
 	conn := l.conn
 	method := l.triggerMethod
+	passphrase := l.passphrase
+	info, inAllowlist := l.allowlist[actionName]
 	l.mu.RUnlock()
 
 	if conn == nil || method == nil {
-		return "", fmt.Errorf("5.0 native TriggerGameAction is not active on this connection")
+		return "", fmt.Errorf("SC 5.0 TriggerGameAction is not active on this connection")
 	}
 
 	req := dynamic.NewMessage(method.GetInputType())
 	if err := req.TrySetFieldByName("action_name", actionName); err != nil {
 		return "", fmt.Errorf("set action_name: %w", err)
 	}
-	if holdMs > 0 {
+	if holdMs > 0 && (!inAllowlist || info.Holdable) {
 		_ = req.TrySetFieldByName("hold_ms", holdMs)
 	}
 
 	stub := grpcdynamic.NewStub(conn)
-	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	callCtx, cancel := context.WithTimeout(withTelemetryAuth(ctx, passphrase), 3*time.Second)
 	defer cancel()
 
 	resp, err := stub.InvokeRpc(callCtx, method, req)
@@ -160,7 +222,7 @@ func loadServiceDescriptorFromProto(protoPath, preferredService string) (*desc.S
 			return nil, "", fmt.Errorf("read embedded proto: %w", err)
 		}
 		src = string(b)
-		label = "embedded sc_telemetry_v1.proto (4.10/5.0)"
+		label = "embedded sc_telemetry_v1.proto (SC 5.0)"
 	}
 
 	parser := protoparse.Parser{
@@ -258,47 +320,40 @@ func pickStreamMethod(svcDesc *desc.ServiceDescriptor, preferredMethod string) *
 	return nil
 }
 
-func probeNativeActions50(ctx context.Context, conn *grpc.ClientConn, svcDesc *desc.ServiceDescriptor) ([]TriggerableActionInfo, *desc.MethodDescriptor) {
+func fetchTriggerableActions(ctx context.Context, conn *grpc.ClientConn, svcDesc *desc.ServiceDescriptor) ([]TriggerableActionInfo, *desc.MethodDescriptor, error) {
 	listMethod := svcDesc.FindMethodByName("ListTriggerableActions")
 	triggerMethod := svcDesc.FindMethodByName("TriggerGameAction")
 	if listMethod == nil || triggerMethod == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	stub := grpcdynamic.NewStub(conn)
 	req := dynamic.NewMessage(listMethod.GetInputType())
 
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	resp, err := stub.InvokeRpc(probeCtx, listMethod, req)
 	if err != nil {
-		st, _ := status.FromError(err)
-		if st.Code() == codes.Unimplemented {
-			log.Println("5.0 ListTriggerableActions returned Unimplemented (expected on 4.10 LIVE); using local Linux input backend.")
-		} else {
-			log.Printf("5.0 ListTriggerableActions probe skipped (%v)", err)
-		}
-		return nil, nil
+		return nil, nil, err
 	}
 
 	dynResp, ok := resp.(*dynamic.Message)
 	if !ok {
-		return nil, nil
+		return nil, triggerMethod, nil
 	}
 	raw, err := dynResp.MarshalJSONPB(&jsonpb.Marshaler{EmitDefaults: true})
 	if err != nil {
-		return nil, nil
+		return nil, triggerMethod, err
 	}
 
 	var parsed struct {
 		Actions []TriggerableActionInfo `json:"actions"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, nil
+		return nil, triggerMethod, err
 	}
-	log.Printf("Star Citizen 5.0 native actions detected: %d triggerable actions available!", len(parsed.Actions))
-	return parsed.Actions, triggerMethod
+	return parsed.Actions, triggerMethod, nil
 }
 
 func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActions *LiveActionClient) {
@@ -310,7 +365,7 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 		if err != nil {
 			log.Fatalf("Failed to load telemetry protobuf schema: %v", err)
 		}
-		log.Printf("Loaded Star Citizen telemetry schema from %s (service: %s)", schemaSource, staticSvc.GetFullyQualifiedName())
+		log.Printf("Loaded Star Citizen 5.0 telemetry schema from %s (service: %s)", schemaSource, staticSvc.GetFullyQualifiedName())
 	}
 
 	marshaler := &jsonpb.Marshaler{
@@ -318,10 +373,34 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 	}
 	var lastWaitMsg string
 	var loggedDiscovery string
+	var lastPassSource string
 
 	for {
 		if ctx.Err() != nil {
 			return
+		}
+
+		passphrase, passSource, passErr := DiscoverTelemetryPassphrase(cfg.Passphrase, cfg.GameDir)
+		if passErr != nil {
+			msg := fmt.Sprintf("Invalid Star Citizen telemetry passphrase (%v); check -passphrase or %s", passErr, scPassphraseHelpLabel)
+			if msg != lastWaitMsg {
+				log.Println(msg)
+				lastWaitMsg = msg
+			}
+			hub.SetMeta(MetaStatus{
+				Mode:         "live",
+				Connected:    false,
+				InputBackend: hub.InputBackend(),
+				SchemaSource: schemaSource,
+				Target:       cfg.Target,
+				AuthError:    msg,
+			})
+			sleepCtx(ctx, 3*time.Second)
+			continue
+		}
+		if passSource != "" && passSource != lastPassSource {
+			log.Printf("Loaded Star Citizen 5.0 telemetry passphrase from %s", passSource)
+			lastPassSource = passSource
 		}
 
 		conn, err := grpc.NewClient(cfg.Target, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -331,13 +410,15 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 			continue
 		}
 
+		authCtx := withTelemetryAuth(ctx, passphrase)
+
 		svcDesc := staticSvc
 		if svcDesc == nil {
-			resolveCtx, cancelResolve := context.WithTimeout(ctx, 5*time.Second)
+			resolveCtx, cancelResolve := context.WithTimeout(authCtx, 5*time.Second)
 			svcDesc, err = resolveServiceViaReflection(resolveCtx, conn, cfg.Service, cfg.Method, &loggedDiscovery)
 			cancelResolve()
 			if err != nil {
-				msg := fmt.Sprintf("Waiting for Star Citizen telemetry reflection on %s (%v)", cfg.Target, err)
+				msg := fmt.Sprintf("Waiting for Star Citizen 5.0 telemetry reflection on %s (%v)", cfg.Target, err)
 				if msg != lastWaitMsg {
 					log.Println(msg)
 					lastWaitMsg = msg
@@ -363,12 +444,51 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 			continue
 		}
 
+		// Authenticate and load the Star Citizen 5.0 triggerable-action allowlist before opening the stream.
+		actions, triggerMethod, listErr := fetchTriggerableActions(authCtx, conn, svcDesc)
+		if listErr != nil {
+			st, _ := status.FromError(listErr)
+			authErrMsg := ""
+			retryDelay := 3 * time.Second
+			switch st.Code() {
+			case codes.Unauthenticated:
+				if passphrase == "" {
+					authErrMsg = "Missing SC 5.0 telemetry passphrase — enable telemetry and check " + scPassphraseHelpLabel
+				} else {
+					authErrMsg = "Wrong SC 5.0 telemetry passphrase — verify " + scPassphraseHelpLabel + " or -passphrase"
+				}
+				lastPassSource = "" // force re-logging when updated attributes.xml is picked up
+			case codes.ResourceExhausted:
+				authErrMsg = "SC 5.0 telemetry rate-limited passphrase retries — backing off"
+				retryDelay = 4 * time.Second
+			}
+			msg := authErrMsg
+			if msg == "" {
+				msg = fmt.Sprintf("Waiting for Star Citizen 5.0 telemetry on %s (%v)", cfg.Target, listErr)
+			}
+			if msg != lastWaitMsg {
+				log.Println(msg)
+				lastWaitMsg = msg
+			}
+			hub.SetMeta(MetaStatus{
+				Mode:         "live",
+				Connected:    false,
+				InputBackend: hub.InputBackend(),
+				SchemaSource: schemaSource,
+				Target:       cfg.Target,
+				AuthError:    authErrMsg,
+			})
+			conn.Close()
+			sleepCtx(ctx, retryDelay)
+			continue
+		}
+
 		stub := grpcdynamic.NewStub(conn)
 		req := dynamic.NewMessage(methodDesc.GetInputType())
 
-		stream, err := stub.InvokeRpcServerStream(ctx, methodDesc, req)
+		stream, err := stub.InvokeRpcServerStream(authCtx, methodDesc, req)
 		if err != nil {
-			msg := fmt.Sprintf("Waiting for Star Citizen telemetry on %s (%v)", cfg.Target, err)
+			msg := fmt.Sprintf("Waiting for Star Citizen 5.0 telemetry stream on %s (%v)", cfg.Target, err)
 			if msg != lastWaitMsg {
 				log.Println(msg)
 				lastWaitMsg = msg
@@ -385,10 +505,18 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 			continue
 		}
 
-		// Wait for the first frame so we don't mark "SC LIVE" while the socket is still connecting/refused.
 		firstResp, err := stream.RecvMsg()
 		if err != nil {
-			msg := fmt.Sprintf("Waiting for Star Citizen telemetry on %s (spawn in-game to start frames; %v)", cfg.Target, err)
+			st, _ := status.FromError(err)
+			authErrMsg := ""
+			if st.Code() == codes.Unauthenticated {
+				authErrMsg = "SC 5.0 telemetry stream rejected passphrase — verify " + scPassphraseHelpLabel
+				lastPassSource = ""
+			}
+			msg := authErrMsg
+			if msg == "" {
+				msg = fmt.Sprintf("Waiting for Star Citizen 5.0 telemetry frames on %s (%v)", cfg.Target, err)
+			}
 			if msg != lastWaitMsg {
 				log.Println(msg)
 				lastWaitMsg = msg
@@ -399,6 +527,7 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 				InputBackend: hub.InputBackend(),
 				SchemaSource: schemaSource,
 				Target:       cfg.Target,
+				AuthError:    authErrMsg,
 			})
 			conn.Close()
 			sleepCtx(ctx, 3*time.Second)
@@ -408,12 +537,10 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 		lastWaitMsg = ""
 		resolvedSvc := svcDesc.GetFullyQualifiedName()
 		resolvedMethod := methodDesc.GetName()
-		log.Printf("Connected to Star Citizen telemetry stream: %s/%s (%s)", resolvedSvc, resolvedMethod, schemaSource)
+		log.Printf("Connected to Star Citizen 5.0 telemetry: %s/%s (%d native triggerable actions)", resolvedSvc, resolvedMethod, len(actions))
 
-		// Probe 5.0 native actions in the background/short timeout.
-		actions, triggerMethod := probeNativeActions50(ctx, conn, svcDesc)
-		if len(actions) > 0 && triggerMethod != nil {
-			liveActions.Set(conn, triggerMethod, actions)
+		if triggerMethod != nil && len(actions) > 0 {
+			liveActions.Set(conn, triggerMethod, passphrase, actions)
 			hub.SetNativeActions(actions)
 		} else {
 			liveActions.Clear()
@@ -449,7 +576,6 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 		}
 
 		var frameCount uint64
-
 		hub.SetMeta(meta)
 
 		if dynMsg, ok := firstResp.(*dynamic.Message); ok {
@@ -464,7 +590,13 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 			resp, err := stream.RecvMsg()
 			if err != nil {
 				if ctx.Err() == nil {
-					log.Printf("Telemetry stream disconnected (%v), retrying...", err)
+					st, _ := status.FromError(err)
+					if st.Code() == codes.Unauthenticated {
+						log.Printf("SC 5.0 telemetry passphrase rotated/revoked; re-discovering passphrase...")
+						lastPassSource = ""
+					} else {
+						log.Printf("Telemetry stream disconnected (%v), retrying...", err)
+					}
 				}
 				break
 			}
@@ -496,11 +628,12 @@ func runLiveTelemetry(ctx context.Context, cfg StreamConfig, hub *Hub, liveActio
 	}
 }
 
-// MockTelemetry simulates the full sc.game.telemetry.v1.TelemetryStreamResponse structure
-// (all 6 frames: vehicle, weapons, events, actor, forceFeedback, turret) so every display
-// and switch in the MFD UI can be verified without Star Citizen running.
+// MockTelemetry simulates the full Star Citizen 5.0 sc.game.telemetry.v1.TelemetryStreamResponse
+// (header, vehicle + quantumTravel, weapons, events, actor + location/operatorMode/crimeStat,
+// forceFeedback, turret, and game + debug) so every display and switch works without SC running.
 type MockTelemetry struct {
-	mu sync.Mutex
+	mu  sync.Mutex
+	seq uint64
 
 	shipName     string
 	className    string
@@ -554,9 +687,9 @@ type MockTelemetry struct {
 
 func NewMockTelemetry() *MockTelemetry {
 	return &MockTelemetry{
-		shipName:          "AEGS_Gladius_2942",
-		className:         "Light Fighter",
-		manufacturer:      "AEGIS",
+		shipName:          "Aegis Gladius",
+		className:         "AEGS_Gladius",
+		manufacturer:      "Aegis Dynamics",
 		hullHealth:        0.97,
 		speed:             215,
 		hydrogenFuel:      0.84,
@@ -599,13 +732,34 @@ func NewMockTelemetry() *MockTelemetry {
 	}
 }
 
+// MockNativeActions returns a representative subset of Star Citizen 5.0 native actions for mock mode.
+func MockNativeActions() []TriggerableActionInfo {
+	return []TriggerableActionInfo{
+		{ActionName: "v_power_toggle", Category: "spaceship_power", Holdable: false},
+		{ActionName: "v_power_toggle_thrusters", Category: "spaceship_power", Holdable: false},
+		{ActionName: "v_power_toggle_shields", Category: "spaceship_power", Holdable: false},
+		{ActionName: "v_power_toggle_weapons", Category: "spaceship_power", Holdable: false},
+		{ActionName: "v_toggle_landing_system", Category: "spaceship_movement", Holdable: false},
+		{ActionName: "v_vtol_toggle", Category: "spaceship_movement", Holdable: false},
+		{ActionName: "v_transform_cycle", Category: "spaceship_movement", Holdable: false},
+		{ActionName: "v_master_mode_cycle", Category: "spaceship_movement", Holdable: false},
+		{ActionName: "v_toggle_qdrive_engagement", Category: "spaceship_quantum", Holdable: false},
+		{ActionName: "v_invoke_ping", Category: "spaceship_radar", Holdable: true},
+		{ActionName: "v_lights", Category: "lights_controller", Holdable: false},
+		{ActionName: "v_toggle_all_doors", Category: "seat_general", Holdable: false},
+		{ActionName: "v_toggle_all_doorlocks", Category: "seat_general", Holdable: false},
+		{ActionName: "v_atc_request", Category: "spaceship_movement", Holdable: false},
+		{ActionName: "v_flightready", Category: "spaceship_general", Holdable: false},
+	}
+}
+
 // HandleCommand updates simulated ship state when touch buttons are pressed in mock mode.
 func (m *MockTelemetry) HandleCommand(action string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	switch action {
-	case "ship.power":
+	case "ship.power", "v_power_toggle":
 		m.powerplants = !m.powerplants
 		if !m.powerplants {
 			m.engines = false
@@ -627,60 +781,60 @@ func (m *MockTelemetry) HandleCommand(action string) {
 				m.shieldEmitters = true
 			}
 		}
-	case "ship.engines":
+	case "ship.engines", "v_power_toggle_thrusters":
 		if m.powerplants {
 			m.engines = !m.engines
 		}
-	case "ship.shields":
+	case "ship.shields", "v_power_toggle_shields":
 		if m.powerplants {
 			next := !m.shieldGenerators
 			m.shieldGenerators = next
 			m.shieldEmitters = next
 		}
-	case "ship.weapons":
+	case "ship.weapons", "v_power_toggle_weapons":
 		if m.powerplants {
 			m.weapons = !m.weapons
 		}
-	case "ship.landing_gear":
+	case "ship.landing_gear", "v_toggle_landing_system":
 		if m.gearState == "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED" {
 			m.gearState = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED"
 			m.isLanded = false
 		} else {
 			m.gearState = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED"
 		}
-	case "ship.vtol":
+	case "ship.vtol", "v_vtol_toggle":
 		if m.vtolState == "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED" {
 			m.vtolState = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED"
 		} else {
 			m.vtolState = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED"
 		}
-	case "ship.transform":
+	case "ship.transform", "v_transform_cycle":
 		if m.transform == "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED" {
 			m.transform = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED"
 		} else {
 			m.transform = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED"
 		}
-	case "ship.doors":
+	case "ship.doors", "v_toggle_all_doors":
 		m.doorsOpen = !m.doorsOpen
-	case "ship.door_locks":
+	case "ship.door_locks", "v_toggle_all_doorlocks":
 		m.doorsLocked = !m.doorsLocked
-	case "ship.lights":
+	case "ship.lights", "v_lights":
 		if m.powerplants {
 			m.lightsEnabled = !m.lightsEnabled
 		}
-	case "ship.coupled":
+	case "ship.coupled", "v_ifcs_vector_decoupling_toggle":
 		m.coupled = !m.coupled
 	case "ship.cruise":
 		m.cruise = !m.cruise
-	case "ship.speed_limiter":
+	case "ship.speed_limiter", "v_ifcs_speed_limiter_toggle":
 		m.speedLimiter = !m.speedLimiter
-	case "ship.esp":
+	case "ship.esp", "v_ifcs_toggle_esp":
 		m.esp = !m.esp
-	case "ship.gsafe":
+	case "ship.gsafe", "v_ifcs_toggle_gforce_safety":
 		m.gsafe = !m.gsafe
-	case "ship.light_amp":
+	case "ship.light_amp", "v_light_amplification_toggle":
 		m.lightAmp = !m.lightAmp
-	case "ship.quantum":
+	case "ship.quantum", "v_toggle_qdrive_engagement":
 		if m.powerplants {
 			m.qtSpooled = !m.qtSpooled
 			if m.qtSpooled {
@@ -689,7 +843,7 @@ func (m *MockTelemetry) HandleCommand(action string) {
 				m.shieldEmitters = false
 			}
 		}
-	case "ship.master_mode":
+	case "ship.master_mode", "v_master_mode_cycle":
 		if m.masterMode == "VEHICLE_MASTER_MODE_SCM" {
 			m.masterMode = "VEHICLE_MASTER_MODE_NAVIGATION"
 			m.shieldGenerators = false
@@ -704,7 +858,7 @@ func (m *MockTelemetry) HandleCommand(action string) {
 				m.weapons = true
 			}
 		}
-	case "ship.ping":
+	case "ship.ping", "v_invoke_ping":
 		m.pingFlashUntil = time.Now().Add(2 * time.Second)
 	case "ship.decoy":
 		if m.decoyCount > 0 {
@@ -718,22 +872,25 @@ func (m *MockTelemetry) HandleCommand(action string) {
 		} else {
 			m.noiseCount = 5
 		}
-	case "ship.gimbal":
+	case "ship.gimbal", "v_weapon_gimbals_state_toggle":
 		m.gimbalsLocked = !m.gimbalsLocked
-	case "ship.staggered_fire":
+	case "ship.staggered_fire", "v_weapon_staggered_fire_toggle":
 		m.staggeredFire = !m.staggeredFire
 	}
 }
 
 func (m *MockTelemetry) Run(ctx context.Context, hub *Hub) {
+	mockActions := MockNativeActions()
+	hub.SetNativeActions(mockActions)
 	hub.SetMeta(MetaStatus{
 		Mode:            "mock",
 		Connected:       true,
 		InputBackend:    hub.InputBackend(),
-		SchemaSource:    "mock sc_telemetry_v1.proto (all 6 frames)",
+		SchemaSource:    "mock sc_telemetry_v1.proto (SC 5.0)",
 		Service:         "sc.game.telemetry.v1.GameTelemetryService",
 		Method:          "TelemetryStream",
-		NativeActions50: false,
+		NativeActions50: true,
+		NativeActionCnt: len(mockActions),
 	})
 
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -757,6 +914,7 @@ func (m *MockTelemetry) Run(ctx context.Context, hub *Hub) {
 func (m *MockTelemetry) step(t float64) map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.seq++
 
 	gearDown := m.gearState == "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED"
 	isNav := m.masterMode == "VEHICLE_MASTER_MODE_NAVIGATION"
@@ -848,11 +1006,23 @@ func (m *MockTelemetry) step(t float64) map[string]any {
 		proxAnn = "ANNUNCIATOR_STATE_MINOR_FLASHING"
 	}
 	qdrvAnn := "ANNUNCIATOR_STATE_OFF"
-	if isNav {
+	qtState := "QUANTUM_TRAVEL_STATE_OFF"
+	qtSpool := 0.0
+	qtCal := 0.0
+	if isNav && m.powerplants {
 		qdrvAnn = "ANNUNCIATOR_STATE_NOMINAL"
+		qtState = "QUANTUM_TRAVEL_STATE_IDLE"
 		if m.qtSpooled {
 			qdrvAnn = "ANNUNCIATOR_STATE_MINOR_FLASHING"
+			qtState = "QUANTUM_TRAVEL_STATE_ALIGNING"
+			qtSpool = 1.0
+			qtCal = 0.85
 		}
+	}
+
+	opMode := "ACTOR_OPERATOR_MODE_COMBAT"
+	if isNav {
+		opMode = "ACTOR_OPERATOR_MODE_QUANTUM_NAVIGATION"
 	}
 
 	var eventsList []map[string]any
@@ -868,8 +1038,13 @@ func (m *MockTelemetry) step(t float64) map[string]any {
 	}
 
 	heartRate := 68 + 10*math.Sin(t*0.4) + (m.speed / 50.0)
+	nowMs := time.Now().UnixMilli()
 
 	return map[string]any{
+		"header": map[string]any{
+			"sequence":       m.seq,
+			"gameTimeUnixMs": nowMs,
+		},
 		"vehicle": map[string]any{
 			"state": map[string]any{
 				"name":          m.shipName,
@@ -906,6 +1081,15 @@ func (m *MockTelemetry) step(t float64) map[string]any {
 				"masterMode": map[string]any{
 					"mode":    m.masterMode,
 					"spooled": m.qtSpooled,
+				},
+				"quantumTravel": map[string]any{
+					"state":            qtState,
+					"spoolRatio":       qtSpool,
+					"calibrationRatio": qtCal,
+					"destination": map[string]any{
+						"id":          "CRU_L1",
+						"displayName": "CRU-L1 Ambitious Dream",
+					},
 				},
 				"power": map[string]any{
 					"powerplants":       m.powerplants,
@@ -1000,10 +1184,21 @@ func (m *MockTelemetry) step(t float64) map[string]any {
 				"intoxicationLevel": 0,
 			},
 			"state": map[string]any{
-				"locomotion": "ACTOR_LOCOMOTION_STATE_SEATED",
-				"crewRole":   "ACTOR_CREW_ROLE_PILOT",
-				"seatName":   "Pilot Seat",
-				"uecBalance": 1425800,
+				"locomotion":   "ACTOR_LOCOMOTION_STATE_SEATED",
+				"crewRole":     "ACTOR_CREW_ROLE_PILOT",
+				"seatName":     "Pilot Seat",
+				"uecBalance":   1425800,
+				"operatorMode": opMode,
+				"location": map[string]any{
+					"hierarchy": []map[string]any{
+						{"id": "Stanton", "displayName": "Stanton"},
+						{"id": "Crusader", "displayName": "Crusader"},
+						{"id": "CRU_L1", "displayName": "CRU-L1"},
+					},
+					"armisticeZone": false,
+				},
+				"crimeStat":  0,
+				"playerName": "Ricey_uk",
 			},
 			"environment": map[string]any{
 				"externalTemperature":  -118.4,
@@ -1019,6 +1214,16 @@ func (m *MockTelemetry) step(t float64) map[string]any {
 		},
 		"turret": map[string]any{
 			"lightAmplification": m.lightAmp,
+		},
+		"game": map[string]any{
+			"state":    "GAME_STATE_IN_GAME",
+			"menuOpen": false,
+			"gameMode": "SC_Default",
+			"debug": map[string]any{
+				"fps":         72.4,
+				"frameTimeMs": 13.8,
+				"shardName":   "EU-W1-SHARD-042",
+			},
 		},
 	}
 }

@@ -83,7 +83,7 @@ func VKBGladiatorEVOPremiumControls() []ControlDef {
 	}
 }
 
-// StarCitizenActionCatalog returns the curated Star Citizen 4.x HOSAS action catalog.
+// StarCitizenActionCatalog returns the curated Star Citizen 5.0 HOSAS action catalog.
 func StarCitizenActionCatalog() []SCActionDef {
 	return []SCActionDef{
 		// Flight — Movement Axes

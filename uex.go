@@ -63,7 +63,7 @@ type TradeQuery struct {
 
 // UEXStatus reports live vs offline cache state.
 type UEXStatus struct {
-	Source      string    `json:"source"` // "LIVE UEX 2.0", "CACHED UEX 2.0", "BUILT-IN 4.x"
+	Source      string    `json:"source"` // "LIVE UEX 2.0", "CACHED UEX 2.0", "BUILT-IN"
 	HasAPIKey   bool      `json:"hasApiKey"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 	QuoteCount  int       `json:"quoteCount"`
@@ -75,7 +75,7 @@ type hubSettings struct {
 	UEXAPIKey string `json:"uexApiKey"`
 }
 
-// UEXClient queries UEX Corp 2.0 commodity prices with disk caching and a rich offline SC 4.x fallback.
+// UEXClient queries UEX Corp 2.0 commodity prices with disk caching and a rich offline built-in fallback.
 type UEXClient struct {
 	mu           sync.RWMutex
 	apiKey       string
@@ -94,8 +94,8 @@ func NewUEXClient(apiKey, settingsPath, cacheDir string) *UEXClient {
 		settingsPath: settingsPath,
 		cachePath:    filepath.Join(cacheDir, "uex_prices.json"),
 		httpClient:   &http.Client{Timeout: 10 * time.Second},
-		entries:      builtinSC4Commodities(),
-		source:       "BUILT-IN 4.x",
+		entries:      builtinSCCommodities(),
+		source:       "BUILT-IN",
 		updatedAt:    time.Now(),
 	}
 
@@ -192,7 +192,7 @@ func (c *UEXClient) Refresh(ctx context.Context) (UEXStatus, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		c.mu.Lock()
-		c.lastError = "Network unavailable (using cached/built-in SC 4.x prices)"
+		c.lastError = "Network unavailable (using cached/built-in commodity prices)"
 		c.mu.Unlock()
 		return c.Status(), err
 	}
@@ -206,7 +206,7 @@ func (c *UEXClient) Refresh(ctx context.Context) (UEXStatus, error) {
 	if resp.StatusCode != http.StatusOK {
 		msg := fmt.Sprintf("UEX API HTTP %d", resp.StatusCode)
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			msg = "UEX API requires a free API key from uexcorp.space/api/apps (using built-in SC 4.x dataset)"
+			msg = "UEX API requires a free API key from uexcorp.space/api/apps (using built-in dataset)"
 		}
 		c.mu.Lock()
 		c.lastError = msg
@@ -464,8 +464,8 @@ func (c *UEXClient) FindTradeRoutes(q TradeQuery) []TradeRoute {
 	return routes
 }
 
-// builtinSC4Commodities provides an accurate Stanton & Pyro SC 4.x dataset for offline/mock use.
-func builtinSC4Commodities() []CommodityPriceEntry {
+// builtinSCCommodities provides a Stanton & Pyro dataset for offline/mock use.
+func builtinSCCommodities() []CommodityPriceEntry {
 	return []CommodityPriceEntry{
 		// Gold
 		{Commodity: "Gold", Code: "GOLD", Category: "Metals & Minerals", System: "Stanton", Terminal: "SM0-18 (microTech)", PriceBuy: 5980, SCUBuy: 180},

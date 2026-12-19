@@ -161,7 +161,6 @@ type DeckStateTracker struct {
 	lastShipKey    string
 	lastShipClass  string
 	lastH2Pct      *int
-	lastQTPct      *int
 	lastGMax       float64
 	lastMasterMode string
 }
@@ -545,7 +544,6 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	if shipKey != d.lastShipKey {
 		d.lastShipKey = shipKey
 		d.lastH2Pct = nil
-		d.lastQTPct = nil
 		d.lastGMax = 0
 		d.lastMasterMode = "SCM"
 	}
@@ -588,11 +586,11 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	fin := asMap(fl["instruments"])
 	shld := asMap(vs["shields"])
 	mm := asMap(vs["masterMode"])
+	qt := asMap(vs["quantumTravel"])
 	doors := asMap(vs["doors"])
-	isSC410 := shld == nil && mm == nil
 	isLanded := asBool(fst["isLanded"])
 
-	// Annunciators (parsed first so SC 4.10 fallbacks can reference shld/hit/qdrv)
+	// Annunciators
 	annRaw := asMap(vs["annunciators"])
 	annKeys := []string{"pwr", "wpn", "thr", "shld", "cool", "qdrv", "radr", "prox", "hit", "misl"}
 	highestSev := 0 // 0=off, 1=nominal, 2=minor, 3=minor_flash, 4=major, 5=major_flash
@@ -683,16 +681,15 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	lightAmp := asBool(fset["flightLightAmplification"])
 	d.setButtonLocked("ship.light_amp", "LIGHT AMP", ternary(lightAmp, "ON", "OFF"), lightAmp, false, false)
 
-	// Master Mode & Quantum (ground/gravlev/boat vehicles have no QT/Master Mode; spaceships infer NAV/SCM on SC 4.10)
+	// Master Mode & Quantum (Star Citizen 5.0 masterMode + quantumTravel)
 	qdrvAnn := d.snap.Annunciators["qdrv"]
-	shldAnn := d.snap.Annunciators["shld"]
 	var shortMode string
 	var isNav bool
-	if isSurfaceVeh {
-		shortMode = vtype
+	if isSurfaceVeh || (mm == nil && qt == nil) {
+		shortMode = ternary(isSurfaceVeh, vtype, "SCM")
 		d.setButtonToneLocked("ship.quantum", "secondary")
 		d.setButtonLocked("ship.quantum", "QUANTUM", "N/A", false, false, false)
-		d.setButtonLocked("ship.master_mode", vtype, "N/A", false, false, false)
+		d.setButtonLocked("ship.master_mode", ternary(isSurfaceVeh, vtype, "SCM MODE"), ternary(isSurfaceVeh, "N/A", ternary(pwrOn, "ACTIVE", "OFF")), !isSurfaceVeh && pwrOn, false, false)
 	} else {
 		modeName := cleanEnumValue(asString(mm["mode"]), "VEHICLE_MASTER_MODE_")
 		if mm != nil && modeName != "--" && modeName != "UNSPECIFIED" {
@@ -703,34 +700,36 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			} else {
 				d.lastMasterMode = "SCM"
 			}
-		} else if pwrOn {
-			// In SC 4.10 Master Modes, QTM annunciator lights up while shields drop in NAV mode.
-			if qdrvAnn != "off" && (!shldOn || shldAnn == "off") {
-				d.lastMasterMode = "NAV"
-			} else {
-				d.lastMasterMode = "SCM"
-			}
 		}
 		shortMode = d.lastMasterMode
 		isNav = shortMode == "NAV"
 		isScmActive := pwrOn && shortMode == "SCM"
 
-		qtFlashing := qdrvAnn == "minor_flashing" || qdrvAnn == "major_flashing"
-		qtSpooled := qtFlashing
-		if mm != nil {
-			qtSpooled = asBool(mm["spooled"])
-		}
-		qtOnline := pwrOn && (qtSpooled || qdrvAnn == "nominal" || (mm != nil && isNav))
+		qtState := cleanEnumValue(asString(qt["state"]), "QUANTUM_TRAVEL_STATE_")
+		qtSpooled := (mm != nil && asBool(mm["spooled"])) || qtState == "ALIGNING" || qtState == "TRAVELING"
+		qtOnline := pwrOn && (qtSpooled || qtState == "IDLE" || qtState == "COOLDOWN" || (qt == nil && (qdrvAnn == "nominal" || isNav)))
 
-		// 3-state Quantum button: OFF (dark), READY (secondary cyan/blue), SPOOLED (warn amber pulsing)
-		d.setButtonToneLocked("ship.quantum", ternary(qtSpooled, "warn", "secondary"))
-		if qtSpooled {
-			d.setButtonLocked("ship.quantum", "QUANTUM", "SPOOLED", true, false, true)
-		} else if qtOnline {
-			d.setButtonLocked("ship.quantum", "QUANTUM", "READY", true, false, false)
-		} else {
-			d.setButtonLocked("ship.quantum", "QUANTUM", "OFF", false, false, false)
+		qtSub := "OFF"
+		switch qtState {
+		case "TRAVELING":
+			qtSub = "JUMPING"
+		case "ALIGNING":
+			qtSub = "SPOOLED"
+		case "COOLDOWN":
+			qtSub = "COOLDOWN"
+		case "IDLE":
+			qtSub = "READY"
+		default:
+			if qtSpooled {
+				qtSub = "SPOOLED"
+			} else if qtOnline {
+				qtSub = "READY"
+			}
 		}
+
+		// Quantum button: OFF (dark), READY/COOLDOWN (secondary), SPOOLED/JUMPING (warn amber pulsing)
+		d.setButtonToneLocked("ship.quantum", ternary(qtSpooled, "warn", "secondary"))
+		d.setButtonLocked("ship.quantum", "QUANTUM", qtSub, qtOnline, qtState == "COOLDOWN", qtSpooled)
 
 		// Master Mode button: lit in SCM when active, dark in NAV or power-off while keeping last set mode
 		masterSub := "OFF"
@@ -778,79 +777,55 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 	}
 	d.setTileLocked("tile.annunciator", annTile)
 
-	// Shields tile (supports 1-face bubble, 2-face fore/aft, and 4-face quadrant shields; SC 4.10 fallback via power + annunciators.shld)
-	if shldPct, ok := toPctInt(shld["level"]); ok {
-		tone := "primary"
-		if shldPct < 25 {
-			tone = "danger"
-		} else if shldPct < 55 {
-			tone = "warn"
-		}
-		faces := resolveShieldFaces(shld["faces"], shldPct)
-		p := shldPct
-		d.setTileLocked("tile.shields", DeckTileState{
-			ID:    "tile.shields",
-			Title: "SHIELDS",
-			Value: fmt.Sprintf("%d%%", shldPct),
-			Sub:   fmt.Sprintf("F%d A%d", faces[0], faces[2]),
-			Tone:  tone,
-			Pct:   &p,
-			Faces: faces,
-		})
-	} else {
-		if !shldOn || shldAnn == "off" {
-			p := 0
-			d.setTileLocked("tile.shields", DeckTileState{
-				ID: "tile.shields", Title: "SHIELDS", Value: "OFF", Sub: "STANDBY", Tone: "muted", Pct: &p, Faces: []int{0, 0, 0, 0},
-			})
-		} else if strings.HasPrefix(shldAnn, "major") {
-			p := 15
-			d.setTileLocked("tile.shields", DeckTileState{
-				ID: "tile.shields", Title: "SHIELDS", Value: "LOW", Sub: "CRITICAL", Tone: "danger", Pct: &p, Faces: []int{15, 15, 15, 15},
-			})
-		} else if strings.HasPrefix(shldAnn, "minor") {
-			p := 50
-			d.setTileLocked("tile.shields", DeckTileState{
-				ID: "tile.shields", Title: "SHIELDS", Value: "WARN", Sub: "DEGRADED", Tone: "warn", Pct: &p, Faces: []int{50, 50, 50, 50},
-			})
-		} else {
-			p := 100
-			d.setTileLocked("tile.shields", DeckTileState{
-				ID: "tile.shields", Title: "SHIELDS", Value: "ON", Sub: "NOMINAL", Tone: "primary", Pct: &p, Faces: []int{100, 100, 100, 100},
-			})
-		}
-	}
-
-	// Hull tile (SC 4.10 omits 5.0 health field so proto3 marshals 0; cross-check with hit annunciator)
-	if hullPct, ok := toPctInt(vs["health"]); ok {
-		hitAnn := d.snap.Annunciators["hit"]
-		if hullPct == 0 && (isSC410 || pwrOn) && (hitAnn == "nominal" || hitAnn == "off") {
-			p := 100
-			d.setTileLocked("tile.hull", DeckTileState{
-				ID:    "tile.hull",
-				Title: "HULL",
-				Value: "OK",
-				Sub:   ternary(isLanded || isSurfaceVeh, ternary(isSurfaceVeh, vtype, "LANDED"), "NOMINAL"),
-				Tone:  "ok",
-				Pct:   &p,
-			})
-		} else {
-			tone := "ok"
-			if hullPct < 35 {
+	// Shields tile (SC 5.0 supports 1-face bubble, 2-face fore/aft, and 4-face quadrant shields; omitted when unshielded)
+	if shld != nil {
+		if shldPct, ok := toPctInt(shld["level"]); ok {
+			tone := "primary"
+			if shldPct < 25 {
 				tone = "danger"
-			} else if hullPct < 70 {
+			} else if shldPct < 55 {
 				tone = "warn"
 			}
-			p := hullPct
-			d.setTileLocked("tile.hull", DeckTileState{
-				ID:    "tile.hull",
-				Title: "HULL",
-				Value: fmt.Sprintf("%d%%", hullPct),
-				Sub:   ternary(isSurfaceVeh, vtype, ternary(isLanded, "LANDED", "FLIGHT")),
+			faces := resolveShieldFaces(shld["faces"], shldPct)
+			p := shldPct
+			d.setTileLocked("tile.shields", DeckTileState{
+				ID:    "tile.shields",
+				Title: "SHIELDS",
+				Value: fmt.Sprintf("%d%%", shldPct),
+				Sub:   fmt.Sprintf("F%d A%d", faces[0], faces[2]),
 				Tone:  tone,
 				Pct:   &p,
+				Faces: faces,
 			})
 		}
+	} else {
+		p := 0
+		d.setTileLocked("tile.shields", DeckTileState{
+			ID: "tile.shields", Title: "SHIELDS", Value: "N/A", Sub: "UNSHIELDED", Tone: "muted", Pct: &p, Faces: []int{0, 0, 0, 0},
+		})
+	}
+
+	// Hull tile (SC 5.0 optional float health: 0.0-1.0 when available, omitted when vehicle has no health source)
+	if hullPct, ok := toPctInt(vs["health"]); ok {
+		tone := "ok"
+		if hullPct < 35 {
+			tone = "danger"
+		} else if hullPct < 70 {
+			tone = "warn"
+		}
+		p := hullPct
+		d.setTileLocked("tile.hull", DeckTileState{
+			ID:    "tile.hull",
+			Title: "HULL",
+			Value: fmt.Sprintf("%d%%", hullPct),
+			Sub:   ternary(isSurfaceVeh, vtype, ternary(isLanded, "LANDED", "FLIGHT")),
+			Tone:  tone,
+			Pct:   &p,
+		})
+	} else {
+		d.setTileLocked("tile.hull", DeckTileState{
+			ID: "tile.hull", Title: "HULL", Value: "--", Sub: "NO DATA", Tone: "muted",
+		})
 	}
 
 	// Speed / Master Mode / Boost tile
@@ -920,16 +895,15 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 		})
 	}
 
-	// Fuel tile (Hydrogen + Quantum; CIG zeros hydrogenFuel when engines=false, and SC 4.10 sends quantumFuel=0 while qdrv=nominal)
+	// Fuel tile (Hydrogen + optional Quantum fuel; latches last H2 reading while engines are powered off)
 	h2Pct, h2Ok := toPctInt(fin["hydrogenFuel"])
 	qtPct, qtOk := toPctInt(fin["quantumFuel"])
+	if isSurfaceVeh {
+		qtOk = false
+	}
 	if h2Ok && h2Pct > 0 {
 		v := h2Pct
 		d.lastH2Pct = &v
-	}
-	if qtOk && qtPct > 0 {
-		v := qtPct
-		d.lastQTPct = &v
 	}
 
 	h2EngOff := h2Ok && h2Pct == 0 && !engOn
@@ -941,16 +915,7 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 		}
 	}
 
-	qtUnavailable := isSurfaceVeh || (qtOk && qtPct == 0 && (isSC410 || qdrvAnn == "nominal" || !engOn || !pwrOn) && !strings.HasPrefix(qdrvAnn, "major") && !strings.HasPrefix(qdrvAnn, "minor"))
-	if qtUnavailable {
-		if !isSurfaceVeh && d.lastQTPct != nil {
-			qtPct = *d.lastQTPct
-			qtUnavailable = false
-		} else {
-			qtOk = false
-		}
-	}
-
+	qtUnavailable := !qtOk
 	if h2Ok || qtOk || h2EngOff || qtUnavailable {
 		tone := "primary"
 		minFuel := 100
@@ -968,7 +933,7 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			tone = "warn"
 		}
 		var p1, p2 *int
-		h2Str, qtStr := "--%", "--%"
+		h2Str, qtStr := "--%", "N/A"
 		if h2Ok {
 			v := h2Pct
 			p1 = &v
@@ -980,8 +945,6 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 			v := qtPct
 			p2 = &v
 			qtStr = fmt.Sprintf("%d%%", qtPct)
-		} else if qtUnavailable {
-			qtStr = "N/A"
 		}
 		d.setTileLocked("tile.fuel", DeckTileState{
 			ID:    "tile.fuel",

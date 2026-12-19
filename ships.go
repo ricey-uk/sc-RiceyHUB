@@ -46,7 +46,7 @@ type ShipSpec struct {
 	CargoSCU     int     `json:"cargoScu"`
 	OreSCU       int     `json:"oreScu,omitempty"`
 	SalvageSCU   int     `json:"salvageScu,omitempty"`
-	Source       string  `json:"source"` // "FLEETYARDS", "BUILT-IN 4.x", "NONE"
+	Source       string  `json:"source"` // "FLEETYARDS", "BUILT-IN", "NONE"
 	Length       float64 `json:"length,omitempty"`
 	MinCrew      int     `json:"minCrew,omitempty"`
 	MaxCrew      int     `json:"maxCrew,omitempty"`
@@ -408,7 +408,7 @@ func (c *ShipSilhouetteCache) writeSpecCache(slugKey string, spec ShipSpec) {
 	}
 }
 
-// Built-in Star Citizen 4.x cargo/ore/salvage capacity table for instant offline & mock Auto-SCU sync.
+// Built-in Star Citizen cargo/ore/salvage capacity table for instant offline & mock Auto-SCU sync.
 type builtInShipEntry struct {
 	tokens     []string
 	role       string
@@ -519,14 +519,14 @@ func lookupBuiltInShipSpec(displayName, rawName, rawClass string) (ShipSpec, boo
 				CargoSCU:    entry.cargoSCU,
 				OreSCU:      entry.oreSCU,
 				SalvageSCU:  entry.salvageSCU,
-				Source:      "BUILT-IN 4.x",
+				Source:      "BUILT-IN",
 			}, true
 		}
 	}
 	return ShipSpec{}, false
 }
 
-// LookupSpec resolves ship cargo/role specs from local cache, built-in SC 4.x table, or live FleetYards API.
+// LookupSpec resolves ship cargo/role specs from local cache, built-in table, or live FleetYards API.
 func (c *ShipSilhouetteCache) LookupSpec(ctx context.Context, displayName, rawName, rawClass string) ShipSpec {
 	slugs, scID, searchTerms := buildShipCandidates(rawName, rawClass)
 	if len(slugs) > 0 {
@@ -540,7 +540,7 @@ func (c *ShipSilhouetteCache) LookupSpec(ctx context.Context, displayName, rawNa
 		}
 	}
 
-	// Instant built-in SC 4.x lookup (works offline and in mock mode without blocking UI)
+	// Instant built-in lookup (works offline and in mock mode without blocking UI)
 	if builtIn, ok := lookupBuiltInShipSpec(displayName, rawName, rawClass); ok {
 		return builtIn
 	}
