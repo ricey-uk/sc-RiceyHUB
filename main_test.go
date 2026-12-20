@@ -1176,6 +1176,227 @@ func TestCockpitAudioGPWSAndAlerts(t *testing.T) {
 	}
 }
 
+func TestSC50ShipSilhouetteResolutionAndScoring(t *testing.T) {
+	// Mock FleetYards v1 server with realistic 2026 schema (metrics.cargo, crew.value, manufacturer.code)
+	models := []map[string]any{
+		{
+			"name": "Arrow", "rsiName": "Arrow", "slug": "anvl-arrow", "scIdentifier": "anvl_arrow",
+			"classificationLabel": "Combat", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 0.0, "length": 16.0},
+			"manufacturer": map[string]any{"name": "Anvil Aerospace", "shortName": "Anvil", "code": "ANVL"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/anvl-arrow.webp"}},
+		},
+		{
+			"name": "F7A Hornet Mk I", "rsiName": "F7A Hornet Mk I", "slug": "anvl-f7a-hornet-mk-i", "scIdentifier": "anvl_hornet_f7a_mk1",
+			"classificationLabel": "Combat", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 0.0, "length": 22.5},
+			"manufacturer": map[string]any{"name": "Anvil Aerospace", "shortName": "Anvil", "code": "ANVL"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/anvl-f7a-mk1.webp"}},
+		},
+		{
+			"name": "F7A Hornet Mk II", "rsiName": "F7A Hornet Mk II", "slug": "anvl-f7a-hornet-mk-ii", "scIdentifier": "anvl_hornet_f7a_mk2",
+			"classificationLabel": "Combat", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 0.0, "length": 24.0},
+			"manufacturer": map[string]any{"name": "Anvil Aerospace", "shortName": "Anvil", "code": "ANVL"},
+			"media": map[string]any{
+				"topView":       map[string]any{"smallUrl": "/img/anvl-f7a-mk2-flight.webp"},
+				"landedTopView": map[string]any{"smallUrl": "/img/anvl-f7a-mk2-landed.webp"},
+			},
+		},
+		{
+			"name": "F7C Hornet Mk I", "rsiName": "F7C Hornet Mk I", "slug": "anvl-f7c-hornet-mk-i", "scIdentifier": "anvl_hornet_f7c",
+			"classificationLabel": "Combat", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 0.0, "length": 22.5},
+			"manufacturer": map[string]any{"name": "Anvil Aerospace", "shortName": "Anvil", "code": "ANVL"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/anvl-f7c-mk1.webp"}},
+		},
+		{
+			"name": "F7C Hornet Mk II", "rsiName": "F7C Hornet Mk II", "slug": "anvl-f7c-hornet-mk-ii", "scIdentifier": "anvl_hornet_f7c_mk2",
+			"classificationLabel": "Combat", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 0.0, "length": 24.0},
+			"manufacturer": map[string]any{"name": "Anvil Aerospace", "shortName": "Anvil", "code": "ANVL"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/anvl-f7c-mk2.webp"}},
+		},
+		{
+			"name": "HM6 Ballista", "rsiName": "HM6 Ballista", "slug": "anvl-hm6-ballista", "scIdentifier": "anvl_ballista",
+			"classificationLabel": "Ground", "crew": map[string]any{"value": 2},
+			"metrics": map[string]any{"cargo": 0.0, "length": 17.5},
+			"manufacturer": map[string]any{"name": "Anvil Aerospace", "shortName": "Anvil", "code": "ANVL"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/anvl-ballista.webp"}},
+		},
+		{
+			"name": "Galaxy", "rsiName": "Galaxy", "slug": "rsi-galaxy", "scIdentifier": "rsi_galaxy",
+			"classificationLabel": "Multi", "crew": map[string]any{"value": 6},
+			"metrics": map[string]any{"cargo": 64.0, "length": 110.0},
+			"manufacturer": map[string]any{"name": "Roberts Space Industries", "shortName": "RSI", "code": "RSI"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/rsi-galaxy.webp"}},
+		},
+		{
+			"name": "Constellation Mk IV Andromeda", "rsiName": "Constellation Mk IV Andromeda", "slug": "rsi-constellation-mk-iv-andromeda", "scIdentifier": "rsi_constellation_andromeda_gs",
+			"classificationLabel": "Multi", "crew": map[string]any{"value": 4},
+			"metrics": map[string]any{"cargo": 96.0, "length": 61.0},
+			"manufacturer": map[string]any{"name": "Roberts Space Industries", "shortName": "RSI", "code": "RSI"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/rsi-andromeda.webp"}},
+		},
+		{
+			"name": "C2 Hercules", "rsiName": "C2 Hercules", "slug": "crus-c2-hercules", "scIdentifier": "crus_starlifter_c2",
+			"classificationLabel": "Transport", "crew": map[string]any{"value": 2},
+			"metrics": map[string]any{"cargo": 696.0, "length": 94.0},
+			"manufacturer": map[string]any{"name": "Crusader Industries", "shortName": "Crusader", "code": "CRUS"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/crus-c2.webp"}},
+		},
+		{
+			"name": "San'tok.yāi", "rsiName": "San'tok.yāi", "slug": "xnaa-san-tok-yai", "scIdentifier": "xnaa_santokyai",
+			"classificationLabel": "Combat", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 0.0, "length": 24.0},
+			"manufacturer": map[string]any{"name": "Aopoa", "shortName": "Aopoa", "code": "XNAA"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/xnaa-santokyai.webp"}},
+		},
+		{
+			"name": "890 Jump", "rsiName": "890 Jump", "slug": "orig-890-jump", "scIdentifier": "orig_890jump",
+			"classificationLabel": "Exploration", "crew": map[string]any{"value": 5},
+			"metrics": map[string]any{"cargo": 388.0, "length": 210.0},
+			"manufacturer": map[string]any{"name": "Origin Jumpworks", "shortName": "Origin", "code": "ORIG"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/orig-890.webp"}},
+		},
+		{
+			"name": "MPUV", "rsiName": "MPUV", "slug": "argo-mpuv", "scIdentifier": "argo_mpuv_1t",
+			"classificationLabel": "Industrial", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 0.0, "length": 9.5},
+			"manufacturer": map[string]any{"name": "Argo Astronautics", "shortName": "Argo", "code": "ARGO"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/argo-mpuv.webp"}},
+		},
+		{
+			"name": "MPUV Cargo", "rsiName": "MPUV Cargo", "slug": "argo-mpuv-cargo", "scIdentifier": "argo_mpuv",
+			"classificationLabel": "Transport", "crew": map[string]any{"value": 1},
+			"metrics": map[string]any{"cargo": 2.0, "length": 9.5},
+			"manufacturer": map[string]any{"name": "Argo Astronautics", "shortName": "Argo", "code": "ARGO"},
+			"media": map[string]any{"topView": map[string]any{"smallUrl": "/img/argo-mpuv-cargo.webp"}},
+		},
+	}
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/img/") {
+			w.Header().Set("Content-Type", "image/webp")
+			_, _ = w.Write([]byte("WEBP:" + r.URL.Path))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/v1/models/") {
+			want := strings.ToLower(strings.TrimPrefix(r.URL.Path, "/v1/models/"))
+			for _, m := range models {
+				if m["slug"] == want {
+					cp := make(map[string]any, len(m))
+					for k, v := range m {
+						cp[k] = v
+					}
+					med := make(map[string]any)
+					for mk, mv := range m["media"].(map[string]any) {
+						item := mv.(map[string]any)
+						med[mk] = map[string]any{"smallUrl": srvURL + item["smallUrl"].(string)}
+					}
+					cp["media"] = med
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(cp)
+					return
+				}
+			}
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/v1/models" {
+			term := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q[searchCont]")))
+			var out []map[string]any
+			for _, m := range models {
+				mfg := m["manufacturer"].(map[string]any)
+				if strings.Contains(strings.ToLower(m["name"].(string)), term) ||
+					strings.Contains(strings.ToLower(mfg["name"].(string)), term) {
+					cp := make(map[string]any, len(m))
+					for k, v := range m {
+						cp[k] = v
+					}
+					med := make(map[string]any)
+					for mk, mv := range m["media"].(map[string]any) {
+						item := mv.(map[string]any)
+						med[mk] = map[string]any{"smallUrl": srvURL + item["smallUrl"].(string)}
+					}
+					cp["media"] = med
+					out = append(out, cp)
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": out})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	cache := NewShipSilhouetteCache(t.TempDir())
+	cache.apiBase = srv.URL + "/v1"
+
+	cases := []struct {
+		name, cls, mfg, mode string
+		wantImg              string
+	}{
+		// Exact SC 5.0 Hornet F7A bug reproduction: must NEVER resolve to Anvil Arrow!
+		{"4 Anvil F7A Hornet Mk II", "Medium Fighter", "Anvil Aerospace", "landed", "WEBP:/img/anvl-f7a-mk2-landed.webp"},
+		{"4 Anvil F7A Hornet Mk II", "Medium Fighter", "", "flight", "WEBP:/img/anvl-f7a-mk2-flight.webp"},
+		{"1 RSI Galaxy", "Multi", "Roberts Space Industries", "flight", "WEBP:/img/rsi-galaxy.webp"},
+		{"RSI Constellation Andromeda", "", "Roberts Space Industries", "flight", "WEBP:/img/rsi-andromeda.webp"},
+		{"Anvil Ballista", "", "", "flight", "WEBP:/img/anvl-ballista.webp"},
+		{"Anvil F7C Hornet", "", "", "flight", "WEBP:/img/anvl-f7c-mk1.webp"},
+		{"Crusader Industries C2 Hercules", "", "", "flight", "WEBP:/img/crus-c2.webp"},
+		{"Custom Ship Name", "CRUS_Starlifter_C2", "", "flight", "WEBP:/img/crus-c2.webp"},
+		{"Aopoa San'tok.yāi", "", "", "flight", "WEBP:/img/xnaa-santokyai.webp"},
+		{"2 Origin 890 Jump", "", "", "flight", "WEBP:/img/orig-890.webp"},
+		{"Argo MPUV", "", "Argo Astronautics", "flight", "WEBP:/img/argo-mpuv.webp"},
+		{"", "ARGO_MPUV", "", "flight", "WEBP:/img/argo-mpuv-cargo.webp"},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/api/ship-image", nil)
+		q := req.URL.Query()
+		q.Set("name", tc.name)
+		q.Set("class", tc.cls)
+		q.Set("mfg", tc.mfg)
+		q.Set("mode", tc.mode)
+		req.URL.RawQuery = q.Encode()
+
+		rr := httptest.NewRecorder()
+		cache.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK || rr.Body.String() != tc.wantImg {
+			t.Fatalf("ship-image(%q, %q, %q, %q): status=%d body=%q, want %q",
+				tc.name, tc.cls, tc.mfg, tc.mode, rr.Code, rr.Body.String(), tc.wantImg)
+		}
+	}
+
+	// Verify Galaxy spec decoded nested metrics.cargo (64 SCU), length (110m), crew (6)
+	galSpec := cache.LookupSpecWithManufacturer(context.Background(), "1 RSI GALAXY", "1 RSI Galaxy", "Multi", "Roberts Space Industries")
+	if galSpec.CargoSCU != 64 || galSpec.Length != 110 || galSpec.MinCrew != 6 {
+		t.Fatalf("expected Galaxy 64 SCU / 110m / 6 crew from FleetYards metrics, got %+v", galSpec)
+	}
+
+	// Nonexistent ships & wrong Mk generations MUST return 404 (never fall back to Anvil Arrow!)
+	for _, bogus := range []string{"4 Anvil Nonexistent Fighter", "Anvil F7A Hornet Mk III", "Aegis Unknown Prototype"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/ship-image", nil)
+		q := req.URL.Query()
+		q.Set("name", bogus)
+		req.URL.RawQuery = q.Encode()
+		rr := httptest.NewRecorder()
+		cache.ServeHTTP(rr, req)
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for unknown ship %q, got %d (%q)", bogus, rr.Code, rr.Body.String())
+		}
+	}
+
+	// Manufacturer theme detection must also skip leading ASOP numbers when manufacturer is blank
+	if got := DetectManufacturerTheme("", "4 Anvil F7A Hornet Mk II"); got != "anvil" {
+		t.Fatalf("expected anvil theme for numbered SC 5.0 ship name, got %q", got)
+	}
+}
+
 func BenchmarkBroadcastTelemetrySteadyState(b *testing.B) {
 	km := DefaultKeyMap()
 	hub := NewHub("dry-run", km)

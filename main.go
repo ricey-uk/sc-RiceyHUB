@@ -642,9 +642,10 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 		}
 		rawName := strings.TrimSpace(r.URL.Query().Get("name"))
 		rawClass := strings.TrimSpace(r.URL.Query().Get("class"))
+		rawMfg := strings.TrimSpace(r.URL.Query().Get("mfg"))
 		displayName := ""
 		if rawName == "" && rawClass == "" {
-			hasVeh, disp, activeRaw, activeCls := deps.Hub.deck.ActiveShip()
+			hasVeh, disp, activeRaw, activeCls, activeMfg := deps.Hub.deck.ActiveShip()
 			if !hasVeh {
 				writeJSON(w, http.StatusOK, ShipSpec{HasVehicle: false, DisplayName: "NO VESSEL", Source: "NONE"})
 				return
@@ -652,10 +653,11 @@ func newAppMux(ctx context.Context, deps AppDeps) *http.ServeMux {
 			displayName = disp
 			rawName = activeRaw
 			rawClass = activeCls
+			rawMfg = activeMfg
 		} else {
 			displayName = formatShipDisplayName(rawClass, rawName)
 		}
-		writeJSON(w, http.StatusOK, shipCache.LookupSpec(r.Context(), displayName, rawName, rawClass))
+		writeJSON(w, http.StatusOK, shipCache.LookupSpecWithManufacturer(r.Context(), displayName, rawName, rawClass, rawMfg))
 	})
 
 	// ---- Stream Deck / MFD APIs ----

@@ -2790,9 +2790,10 @@
       }
       for (const candidate of [nameRaw, clsRaw]) {
         if (!candidate) continue;
-        const prefix = candidate.split(/[_\s-]/)[0];
+        const tokens = candidate.split(/[_\s-]+/).filter(Boolean);
+        const prefix = tokens.find(t => !/^\d+$/.test(t)) || '';
         for (const id of order) {
-          if (MANUFACTURER_THEMES[id].keys.some(k => prefix === k || candidate.startsWith(k + '_'))) return id;
+          if (MANUFACTURER_THEMES[id].keys.some(k => (prefix && prefix === k) || candidate.startsWith(k + '_'))) return id;
         }
       }
       return null;
@@ -3541,12 +3542,12 @@
     let latchedGMax = null;
     let latchedMasterMode = 'SCM';
 
-    function updateShipSilhouette(shipName, className, isLandedMode) {
+    function updateShipSilhouette(shipName, className, manufacturer, isLandedMode) {
       const imgEl = document.getElementById('pfdShipImg');
       const fallbackEl = document.getElementById('pfdShipSilhouette');
       if (!imgEl || !fallbackEl) return;
 
-      if (!shipName) {
+      if (!shipName && !className) {
         lastShipSilhouetteKey = '';
         imgEl.style.display = 'none';
         fallbackEl.style.display = '';
@@ -3554,11 +3555,11 @@
       }
 
       const mode = isLandedMode ? 'landed' : 'flight';
-      const key = `${shipName}|${className || ''}|${mode}`;
+      const key = `${shipName || ''}|${className || ''}|${manufacturer || ''}|${mode}`;
       if (key === lastShipSilhouetteKey) return;
       lastShipSilhouetteKey = key;
 
-      const url = `/api/ship-image?name=${encodeURIComponent(shipName)}&class=${encodeURIComponent(className || '')}&mode=${mode}`;
+      const url = `/api/ship-image?name=${encodeURIComponent(shipName || '')}&class=${encodeURIComponent(className || '')}&mfg=${encodeURIComponent(manufacturer || '')}&mode=${mode}`;
       const probe = new Image();
       probe.onload = () => {
         if (lastShipSilhouetteKey !== key) return;
@@ -3579,7 +3580,7 @@
       if (!vs) {
         document.getElementById('shipName').textContent = 'NO VESSEL';
         document.getElementById('shipClass').textContent = 'ON FOOT / EVA';
-        updateShipSilhouette('', '', false);
+        updateShipSilhouette('', '', '', false);
         updateAnnunciators(null);
         return;
       }
@@ -3637,7 +3638,7 @@
       document.getElementById('sysHull').textContent = `HULL: ${hullDisplay}`;
 
       const gearDeployedNow = String(fst.gear || '').includes('DEPLOYED');
-      updateShipSilhouette(vs.name, vs.className, Boolean(isLanded || gearDeployedNow));
+      updateShipSilhouette(vs.name, vs.className, vs.manufacturer, Boolean(isLanded || gearDeployedNow));
 
       const aglVal = Number(fin.radarAltitude);
       const vsiVal = Number(fin.verticalSpeedIndicator ?? 0);

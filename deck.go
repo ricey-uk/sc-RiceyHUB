@@ -160,6 +160,7 @@ type DeckStateTracker struct {
 	dirty          bool
 	lastShipKey    string
 	lastShipClass  string
+	lastShipMfg    string
 	lastH2Pct      *int
 	lastGMax       float64
 	lastMasterMode string
@@ -237,10 +238,10 @@ func (d *DeckStateTracker) SnapshotJSON() []byte {
 }
 
 // ActiveShip returns the currently piloted vessel's metadata for cargo/spec lookup.
-func (d *DeckStateTracker) ActiveShip() (hasVeh bool, displayName, rawName, className string) {
+func (d *DeckStateTracker) ActiveShip() (hasVeh bool, displayName, rawName, className, manufacturer string) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.snap.HasVehicle, d.snap.ShipName, d.lastShipKey, d.lastShipClass
+	return d.snap.HasVehicle, d.snap.ShipName, d.lastShipKey, d.lastShipClass, d.lastShipMfg
 }
 
 // UpdateMeta updates connection/mode metadata and returns the new JSON if changed.
@@ -548,6 +549,7 @@ func (d *DeckStateTracker) applyVehicleLocked(vehFrame map[string]any) {
 		d.lastMasterMode = "SCM"
 	}
 	d.lastShipClass = cls
+	d.lastShipMfg = mfg
 	if d.lastMasterMode == "" {
 		d.lastMasterMode = "SCM"
 	}
@@ -1126,15 +1128,21 @@ func DetectManufacturerTheme(manufacturer, shipName string) string {
 		}
 	}
 	if nameRaw != "" {
-		prefix := nameRaw
-		for _, sep := range []string{"_", " ", "-"} {
-			if idx := strings.Index(prefix, sep); idx >= 0 {
-				prefix = prefix[:idx]
+		// Skip leading ASOP fleet numbers (e.g. "4 Anvil F7A Hornet Mk II" -> "anvil").
+		tokens := strings.FieldsFunc(nameRaw, func(r rune) bool {
+			return r == '_' || r == ' ' || r == '-'
+		})
+		prefix := ""
+		for _, tok := range tokens {
+			if isAllDigits(tok) {
+				continue
 			}
+			prefix = tok
+			break
 		}
 		for _, id := range manufacturerThemeOrder {
 			for _, k := range manufacturerThemeKeys[id] {
-				if prefix == k || strings.HasPrefix(nameRaw, k+"_") {
+				if (prefix != "" && prefix == k) || strings.HasPrefix(nameRaw, k+"_") {
 					return id
 				}
 			}
